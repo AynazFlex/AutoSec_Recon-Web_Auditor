@@ -1,2 +1,33 @@
+Зависимости Node.js
+
 node_modules/
+
+Результаты сканирований и логи (содержат конфиденциальную информацию о целях)
+
 scans/
+*.log
+
+Системные файлы macOS
+
+.DS_Store
+.AppleDouble
+.LSOverride
+
+Временные файлы и словари
+
+*.tmp
+mini_wordlist.txt
+fuzz.txt
+
+Переменные окружения и ключи
+
+.env
+.env.local
+.env.*.local
+
+IDE и редакторы
+
+.vscode/
+.idea/
+*.swp
+*.swo
