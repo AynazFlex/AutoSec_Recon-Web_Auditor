@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { renderReport } from "../lib/report.js";
+
+const XSS = '<script>alert(1)</script>';
+
+function maliciousSummary() {
+    return {
+        domain: XSS,
+        timestamp: XSS,
+        cms: XSS,
+        server: XSS,
+        tls: { valid: false, error: XSS },
+        tlsHosts: [
+            {
+                host: XSS,
+                valid: false,
+                error: XSS,
+                issuer: XSS,
+                subject: XSS,
+                protocol: XSS,
+                validTo: XSS,
+                daysRemaining: null,
+            },
+        ],
+        dnsAudit: {
+            spf: { status: "missing", detail: XSS },
+            dmarc: { status: "missing", detail: XSS },
+            cnames: [
+                {
+                    subdomain: XSS,
+                    cname: XSS,
+                    provider: XSS,
+                    takeoverRisk: true,
+                },
+            ],
+        },
+        securityHeaders: [
+            {
+                host: XSS,
+                header: XSS,
+                description: XSS,
+                present: false,
+            },
+        ],
+        openPorts: [
+            {
+                ip: XSS,
+                port: "80",
+                service: XSS,
+                product: XSS,
+                version: XSS,
+            },
+        ],
+        fuzzResults: [
+            {
+                url: `https://example.com/${XSS}`,
+                status: 200,
+                length: 10,
+                redirectLocation: XSS,
+            },
+        ],
+        jsSecrets: [{ script: XSS, type: XSS, matches: [XSS] }],
+        diff: {
+            previousRun: XSS,
+            counts: { added: 1, fixed: 0, persisting: 0 },
+            added: [
+                {
+                    id: XSS,
+                    title: XSS,
+                    severity: XSS,
+                    evidence: XSS,
+                },
+            ],
+            fixed: [],
+            persisting: [],
+        },
+        findings: [
+            {
+                id: "xss",
+                title: XSS,
+                severity: "critical",
+                category: "js",
+                evidence: XSS,
+                recommendation: XSS,
+            },
+        ],
+    };
+}
+
+test("renderReport экранирует данные, контролируемые целью", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(!html.includes(XSS), "сырой payload не должен попадать в отчёт");
+    assert.ok(
+        html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "payload должен быть экранирован"
+    );
+});
+
+test("renderReport считает находки по критичности", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("Находки (1)"));
+    assert.ok(html.includes(">1</div>"), "critical-счётчик должен быть равен 1");
+});
+
+test("renderReport показывает динамику с предыдущим прогоном", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("Динамика с прошлого прогона"));
+    assert.ok(html.includes("Новые"));
+    assert.ok(html.includes("Исчезли / исправлены"));
+});
+
+test("renderReport корректно работает с пустым summary", () => {
+    const html = renderReport({ domain: "example.com", findings: [] });
+
+    assert.ok(html.includes("Находок не обнаружено"));
+    assert.ok(html.includes("example.com"));
+});
+
+test("renderReport не зависит от внешних ресурсов", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(!/<script/i.test(html), "не должно быть тегов script");
+    assert.ok(!/<link\b/i.test(html), "не должно быть внешних стилей");
+    assert.ok(!html.includes("cdn.tailwindcss.com"));
+    assert.ok(!html.includes("cdn.jsdelivr.net"));
+    assert.ok(!html.includes("https://cdn."));
+});
+
+test("renderReport рисует диаграммы на основе находок", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("<svg"), "должна быть SVG-диаграмма");
+    assert.ok(html.includes("legend-value\">1</span>"));
+    assert.ok(html.includes("bar-fill"));
+});

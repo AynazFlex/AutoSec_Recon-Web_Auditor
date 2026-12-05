@@ -1,0 +1,74 @@
+# Состояние проекта (handoff)
+
+> Обновляй этот файл после каждого значимого шага. Новый агент/разработчик должен
+> начать с него, а не с чтения всего репозитория.
+
+## Версия
+
+- `package.json`: `autosec-recon@1.1.0`
+- Node.js: `>=18.13`
+- Статус: рабочий прототип, P0 закрыт, добавлены тесты и CI, отчёт работает офлайн.
+
+## Что уже сделано
+
+- Экранирование всех данных в HTML-отчёте (`lib/report.js`) — закрыт stored XSS.
+- Таймауты внешних утилит и корректные коды возврата (`lib/tools.js`).
+- Preflight-проверка `subfinder/httpx/dnsx/nmap/ffuf`.
+- Subdomain takeover по всем поддоменам, детект «висячих» CNAME.
+- Проверка TLS без отключения валидации для основных запросов.
+- TLS-аудит apex + до 25 живых хостов (`lib/tls.js`): статус, издатель, срок действия, предупреждение об истечении за 30 дней.
+- Логика находок вынесена в `lib/findings.js`: заголовки, critical/medium/info для ffuf.
+- Интеграционный smoke (`tests/smoke.test.js`): локальный HTTP-стенд, полный прогон `web_scanner.js`, проверка summary, auth-заголовков и отчёта.
+- Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN.
+- Полный диапазон портов: `nmap.fullPorts` + флаг `--full-ports` (1-65535).
+- Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
+- Санитизация Metasploit RC.
+- Единая модель находок: `critical/high/medium/low/info` + рекомендации.
+- FFUF: `-mc`, rate/threads/timeout, словарь `wordlists/common.txt`.
+- Заголовки на apex + до 25 живых поддоменов.
+- JS-OSINT: inline, source maps, энтропия ключей.
+- Логи `scan.log`, Linux `xdg-open`, нормализация домена.
+- Конфиг `config.json` + CLI-флаги (`lib/config.js`, `--no-nmap`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--config`).
+- Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
+- Тесты `node:test` (38 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+
+## Проверка
+
+```bash
+npm test
+node --check scanner.js
+node --check web_scanner.js
+bash -n run.sh
+npm audit --omit=dev
+```
+
+End-to-end smoke (без внешних целей): локальный HTTP/HTTPS-сервер +
+`SCAN_BASE_URL=http://127.0.0.1:<port> node web_scanner.js test.local`.
+
+## Карта файлов
+
+- `scanner.js` — recon: subfinder, DNS/SPF/DMARC, takeover, httpx, dnsx, nmap.
+- `web_scanner.js` — TLS, заголовки, ffuf, CMS, JS-OSINT, отчёт.
+- `lib/tools.js` — `which`, `runTool`, `mapLimit`, `escapeHtml`, `safeForRc`, `shannonEntropy`, `normalizeDomain`.
+- `lib/report.js` — рендер HTML-отчёта.
+- `lib/tls.js` — сбор TLS-целей, проверка сертификатов, TLS-находки.
+- `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
+- `lib/auth.js` — нормализация cookie/headers и аргументы ffuf.
+- `lib/diff.js` — compareFindings, findPreviousRunDir.
+- `lib/config.js` — конфиг + CLI.
+- `wordlists/common.txt` — базовый словарь.
+- `tests/` — unit-тесты.
+- `config.json` — параметры сканирования.
+
+## Ближайшие задачи (по приоритету)
+
+1. **Коммит** текущего состояния (сейчас изменения не закоммичены).
+2. **Развитие**: экспорт отчёта в JSON/SARIF, baseline-файл для CI, уведомления о critical-находках.
+
+## Правила продолжения
+
+- Сначала прочитать этот файл и `git status`.
+- Делать один небольшой шаг за раз, после него — `npm test`.
+- Не перечитывать большие файлы целиком: `grep -n`, `read` с `offset/limit`.
+- Обновлять этот файл после шага.
+- Коммит — атомарный, по одному логическому изменению.

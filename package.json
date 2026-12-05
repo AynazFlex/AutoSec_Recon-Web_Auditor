@@ -1,18 +1,30 @@
 {
+  "name": "autosec-recon",
+  "version": "1.1.0",
+  "description": "Автоматизированная разведка инфраструктуры и аудит безопасности веб-приложений",
+  "type": "module",
+  "main": "scanner.js",
+  "engines": {
+    "node": ">=18.13"
+  },
+  "scripts": {
+    "start": "./run.sh",
+    "scan": "node scanner.js",
+    "web": "node web_scanner.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "security",
+    "recon",
+    "pentest",
+    "subdomain",
+    "nmap",
+    "ffuf"
+  ],
+  "author": "",
+  "license": "MIT",
   "dependencies": {
     "axios": "^1.18.1",
-    "dotenv": "^17.4.2",
     "xml2js": "^0.6.2"
-  },
-  "name": "scanner",
-  "version": "1.0.0",
-  "description": "",
-  "main": "scanner.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "module"
+  }
 }

@@ -1,0 +1,32 @@
+{
+  "maxLiveHosts": 25,
+  "dnsConcurrency": 20,
+  "httpConcurrency": 5,
+  "timeoutsMinutes": {
+    "subfinder": 10,
+    "httpx": 15,
+    "dnsx": 10,
+    "nmap": 45,
+    "ffuf": 15
+  },
+  "nmap": {
+    "enabled": true,
+    "maxRate": 150,
+    "hostTimeout": "300s",
+    "fullPorts": false
+  },
+  "auth": {
+    "cookie": "",
+    "headers": {}
+  },
+  "ffuf": {
+    "threads": 20,
+    "rate": 50,
+    "timeoutSeconds": 10,
+    "wordlist": "wordlists/common.txt"
+  },
+  "js": {
+    "maxScripts": 30,
+    "maxBytes": 5242880
+  }
+}

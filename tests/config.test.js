@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+    loadConfig,
+    parseCli,
+    minutesToMs,
+    resolveWordlistPath,
+    DEFAULT_CONFIG,
+} from "../lib/config.js";
+
+const missingConfig = {
+    config: path.join(os.tmpdir(), "autosec-missing-config.json"),
+};
+
+test("loadConfig возвращает значения по умолчанию без config.json", () => {
+    const config = loadConfig(missingConfig);
+
+    assert.equal(config.maxLiveHosts, DEFAULT_CONFIG.maxLiveHosts);
+    assert.equal(config.nmap.enabled, true);
+    assert.equal(config.ffuf.rate, DEFAULT_CONFIG.ffuf.rate);
+});
+
+test("CLI-опции переопределяют конфиг", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        "max-hosts": "5",
+        rate: "10",
+        threads: "3",
+        timeout: "2",
+        "no-nmap": true,
+        wordlist: "custom.txt",
+    });
+
+    assert.equal(config.maxLiveHosts, 5);
+    assert.equal(config.ffuf.rate, 10);
+    assert.equal(config.ffuf.threads, 3);
+    assert.equal(config.nmap.enabled, false);
+    assert.equal(config.ffuf.wordlist, "custom.txt");
+    assert.equal(config.timeoutsMinutes.subfinder, 2);
+    assert.equal(config.timeoutsMinutes.nmap, 2);
+});
+
+test("config.json мержится с дефолтами", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-config-"));
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+        configPath,
+        JSON.stringify({ maxLiveHosts: 7, ffuf: { rate: 11 } }),
+        "utf-8"
+    );
+
+    const config = loadConfig({ config: configPath });
+
+    assert.equal(config.maxLiveHosts, 7);
+    assert.equal(config.ffuf.rate, 11);
+    assert.equal(config.ffuf.threads, DEFAULT_CONFIG.ffuf.threads);
+    assert.equal(config.nmap.enabled, true);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("parseCli разбирает флаги и позиционный домен", () => {
+    const { values, positionals } = parseCli([
+        "--max-hosts",
+        "5",
+        "--no-nmap",
+        "example.com",
+    ]);
+
+    assert.equal(values["max-hosts"], "5");
+    assert.equal(values["no-nmap"], true);
+    assert.deepEqual(positionals, ["example.com"]);
+});
+
+test("CLI задаёт cookie, несколько заголовков и полный диапазон портов", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        cookie: "session=abc",
+        header: ["Authorization: Bearer token", "X-Env: staging"],
+        "full-ports": true,
+    });
+
+    assert.equal(config.auth.cookie, "session=abc");
+    assert.equal(config.auth.headers.Authorization, "Bearer token");
+    assert.equal(config.auth.headers["X-Env"], "staging");
+    assert.equal(config.nmap.fullPorts, true);
+});
+
+test("auth из config.json нормализуется", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-auth-"));
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+            auth: {
+                cookie: "a=1\r\n",
+                headers: { "X-Token": " value ", "Bad\nName": "x" },
+            },
+        }),
+        "utf-8"
+    );
+
+    const config = loadConfig({ config: configPath });
+
+    assert.equal(config.auth.cookie, "a=1");
+    assert.deepEqual(config.auth.headers, { "X-Token": "value" });
+
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("minutesToMs переводит минуты в миллисекунды", () => {
+    assert.equal(minutesToMs(2), 120000);
+    assert.equal(minutesToMs(0), 60000);
+});
+
+test("resolveWordlistPath учитывает базовую директорию", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
+    fs.mkdirSync(path.join(base, "wordlists"));
+    fs.writeFileSync(path.join(base, "wordlists", "custom.txt"), "test\n");
+
+    assert.equal(
+        resolveWordlistPath("wordlists/custom.txt", base),
+        path.join(base, "wordlists", "custom.txt")
+    );
+
+    fs.rmSync(base, { recursive: true, force: true });
+});

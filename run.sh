@@ -1,19 +1,31 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -u
 
 # Проверяем, передан ли домен
-if [ -z "$1" ]; then
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    node scanner.js --help
+    exit 0
+fi
+
+if [ -z "${1:-}" ]; then
     echo -e "\x1b[31m[-] Ошибка: Укажите домен!\x1b[0m"
-    echo "Использование: ./run.sh example.com"
+    echo "Использование: ./run.sh example.com [--no-nmap] [--max-hosts N] [--cookie VALUE] [--header \"Name: Value\"] [--full-ports]"
     exit 1
 fi
 
-DOMAIN=$1
+DOMAIN=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's#^https?://##; s#/.*$##; s#\.$##')
+shift
+
+if ! command -v node >/dev/null 2>&1; then
+    echo -e "\x1b[31m[-] Ошибка: Node.js не найден. Установите Node.js 18+.\x1b[0m"
+    exit 1
+fi
 
 # Экспорт путей Homebrew для macOS
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 echo -e "\x1b[32m[+] ШАГ 1: Запуск инфраструктурного сканера...\x1b[0m"
-node scanner.js "$DOMAIN"
+node scanner.js "$DOMAIN" "$@"
 
 if [ $? -ne 0 ]; then
     echo -e "\x1b[31m[-] Ошибка при выполнении scanner.js. Завершение работы.\x1b[0m"
@@ -21,13 +33,26 @@ if [ $? -ne 0 ]; then
 fi
 
 echo -e "\x1b[32m[+] ШАГ 2: Запуск глубокого веб-аудита...\x1b[0m"
-node web_scanner.js "$DOMAIN"
+node web_scanner.js "$DOMAIN" "$@"
+
+if [ $? -ne 0 ]; then
+    echo -e "\x1b[31m[-] Веб-аудит завершился с ошибкой. Отчёт может быть неполным.\x1b[0m"
+fi
 
 # Находим самый свежий HTML отчет и открываем его
 DOMAIN_DIR=$(echo "$DOMAIN" | tr '.' '_')
 LATEST_REPORT=$(ls -td scans/"$DOMAIN_DIR"/run_*/report.html 2>/dev/null | head -n 1)
 
-if [ -f "$LATEST_REPORT" ]; then
+if [ -n "${LATEST_REPORT:-}" ] && [ -f "$LATEST_REPORT" ]; then
     echo -e "\x1b[35m[🚀] Открываем HTML-отчет в браузере...\x1b[0m"
-    open "$LATEST_REPORT"
+
+    if [ "$(uname -s)" = "Darwin" ]; then
+        open "$LATEST_REPORT"
+    elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$LATEST_REPORT"
+    else
+        echo -e "\x1b[33m[!] Не удалось определить способ открытия. Откройте вручную: $LATEST_REPORT\x1b[0m"
+    fi
+else
+    echo -e "\x1b[33m[!] HTML-отчёт не найден.\x1b[0m"
 fi

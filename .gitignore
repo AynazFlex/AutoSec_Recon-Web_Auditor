@@ -24,6 +24,7 @@ fuzz.txt
 .env
 .env.local
 .env.*.local
+config.local.json
 
 IDE и редакторы
 
