@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, добавлены тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2) закрыт, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **F0.1 — Finding v2** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **F0.2 — Scope guard + безопасный HTTP-клиент** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -29,13 +29,14 @@
 - Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
 - Санитизация Metasploit RC.
 - Единая модель находок: `critical/high/medium/low/info` + рекомендации.
+- Finding v2 (`lib/finding.js`): `normalizeFinding`, `validateFinding`, `severityRank`; поля `id/title/severity/category/confidence/cvss/evidence/request/response/remediation/references/tags/source/firstSeen/lastSeen`; старое `recommendation` → `remediation`; отчёт и diff работают со старыми находками.
 - FFUF: `-mc`, rate/threads/timeout, словарь `wordlists/common.txt`.
 - Заголовки на apex + до 25 живых поддоменов.
 - JS-OSINT: inline, source maps, энтропия ключей.
 - Логи `scan.log`, Linux `xdg-open`, нормализация домена.
 - Конфиг `config.json` + CLI-флаги (`lib/config.js`, `--no-nmap`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--config`).
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
-- Тесты `node:test` (38 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (55 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -57,6 +58,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/tools.js` — `which`, `runTool`, `mapLimit`, `escapeHtml`, `safeForRc`, `shannonEntropy`, `normalizeDomain`.
 - `lib/report.js` — рендер HTML-отчёта.
 - `lib/tls.js` — сбор TLS-целей, проверка сертификатов, TLS-находки.
+- `lib/finding.js` — модель Finding v2: normalizeFinding, validateFinding, severityRank.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
 - `lib/auth.js` — нормализация cookie/headers и аргументы ffuf.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
@@ -69,11 +71,20 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **F0.1** — Finding v2: CVSS, confidence, evidence, обратная совместимость.
-2. **F0.2** — Scope guard + безопасный HTTP-клиент.
-3. **F0.3** — JSON/SARIF-экспорт и baseline.
+1. **F0.2** — Scope guard + безопасный HTTP-клиент.
+2. **F0.3** — JSON/SARIF-экспорт и baseline.
+3. **F0.4** — Единая команда `npm run check`, CI и README.
 
 ## Журнал сессий
+
+### 2026-12-05 (F0.1)
+
+- Задача: F0.1 — Finding v2 + валидация.
+- Статус: done.
+- Изменено: `lib/finding.js` (новая модель), `lib/tools.js`, `lib/findings.js`, `lib/tls.js`, `lib/report.js`, `tests/finding.test.js`, этот файл.
+- Проверки: `npm test` — 55/55; `node --check` — без ошибок; `bash -n run.sh`; `npm audit --omit=dev` — 0.
+- Следующий шаг: **F0.2 — Scope guard + безопасный HTTP-клиент**.
+- Блокеры: нет.
 
 ### 2026-12-05
 
