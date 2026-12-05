@@ -1,7 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import https from "node:https";
-import axios from "axios";
 import { fileURLToPath } from "node:url";
 import {
     findMissingTools,
@@ -20,6 +18,8 @@ import {
 } from "./lib/tls.js";
 import { buildHeaderFindings, buildFuzzFindings } from "./lib/findings.js";
 import { buildAuthHeaders, buildAuthHeaderArgs } from "./lib/auth.js";
+import { createScope } from "./lib/scope.js";
+import { createHttpClient } from "./lib/http.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import {
     parseCli,
@@ -128,55 +128,31 @@ const UA =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-const strictAgent = new https.Agent({ rejectUnauthorized: true });
-const lenientAgent = new https.Agent({ rejectUnauthorized: false });
-
 const AUTH_HEADERS = buildAuthHeaders(config.auth);
-const AUTH_ALLOWED_HOSTS = new Set([TARGET_DOMAIN]);
 
+// Scope: целевой домен с поддоменами + явно разрешённый хост стенда.
+const scopeAllow = [];
 if (process.env.SCAN_BASE_URL) {
     try {
-        AUTH_ALLOWED_HOSTS.add(new URL(process.env.SCAN_BASE_URL).hostname);
+        scopeAllow.push(new URL(process.env.SCAN_BASE_URL).hostname);
     } catch {
         // Некорректный SCAN_BASE_URL обработается позже при запуске.
     }
 }
 
-function isAuthHost(hostname) {
-    return (
-        AUTH_ALLOWED_HOSTS.has(hostname) ||
-        hostname.endsWith(`.${TARGET_DOMAIN}`)
-    );
-}
+const scope = createScope({ domain: TARGET_DOMAIN, allow: scopeAllow });
 
-const axiosInstance = axios.create({
-    timeout: 8000,
-    validateStatus: () => true,
-    httpsAgent: lenientAgent,
+// Единый безопасный клиент: проверка scope на каждый запрос и каждый hop
+// редиректа, учётные данные только в scope, rate limit, timeout, лимит
+// тела ответа и редиректов, safe mode (GET/HEAD/OPTIONS).
+const httpClient = createHttpClient({
+    scope,
+    auth: AUTH_HEADERS,
+    userAgent: UA,
+    timeoutMs: 8000,
     maxRedirects: 3,
-    headers: { "User-Agent": UA },
-});
-
-// Не отправляем cookie/токены на сторонние CDN и JS-хосты.
-axiosInstance.interceptors.request.use((request) => {
-    if (Object.keys(AUTH_HEADERS).length === 0) return request;
-
-    let hostname;
-    try {
-        hostname = new URL(request.url).hostname;
-    } catch {
-        return request;
-    }
-    if (!isAuthHost(hostname)) return request;
-
-    for (const [name, value] of Object.entries(AUTH_HEADERS)) {
-        if (typeof request.headers?.set === "function") {
-            request.headers.set(name, value);
-        } else {
-            request.headers[name] = value;
-        }
-    }
-    return request;
+    rate: 10,
+    safeMode: true,
 });
 
 let logStream = null;
@@ -204,13 +180,7 @@ async function probeTarget() {
     const httpsUrl = `https://${TARGET_DOMAIN}`;
 
     try {
-        await axios.get(httpsUrl, {
-            httpsAgent: strictAgent,
-            timeout: 8000,
-            validateStatus: () => true,
-            maxRedirects: 3,
-            headers: { "User-Agent": UA, ...buildAuthHeaders(config.auth) },
-        });
+        await httpClient.get(httpsUrl, { tls: "strict" });
         scanSummary.tls = { valid: true, error: null };
         return httpsUrl;
     } catch (err) {
@@ -245,7 +215,7 @@ const HEADER_CHECKS = {
 
 async function collectHeaders(hostUrl) {
     try {
-        const response = await axiosInstance.get(hostUrl);
+        const response = await httpClient.get(hostUrl);
         const host = new URL(hostUrl).hostname;
 
         for (const [header, description] of Object.entries(HEADER_CHECKS)) {
@@ -425,10 +395,9 @@ async function fuzzWebFiles(baseUrl) {
 }
 
 async function fetchText(url) {
-    const response = await axiosInstance.get(url, {
+    const response = await httpClient.get(url, {
         responseType: "text",
-        maxContentLength: config.js.maxBytes,
-        transformResponse: [(data) => data],
+        maxBodyBytes: config.js.maxBytes,
     });
 
     if (response.status >= 400) {
@@ -446,7 +415,7 @@ async function detectCMS(baseUrl) {
     );
 
     try {
-        const response = await axiosInstance.get(baseUrl);
+        const response = await httpClient.get(baseUrl);
         const html = String(response.data || "").toLowerCase();
 
         if (html.includes("/_next/") || html.includes("turbopack")) {

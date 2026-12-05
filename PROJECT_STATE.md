@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2) закрыт, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2) и F0.2 (scope + HTTP) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **F0.2 — Scope guard + безопасный HTTP-клиент** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **F0.3 — JSON/SARIF-экспорт и baseline** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -30,13 +30,15 @@
 - Санитизация Metasploit RC.
 - Единая модель находок: `critical/high/medium/low/info` + рекомендации.
 - Finding v2 (`lib/finding.js`): `normalizeFinding`, `validateFinding`, `severityRank`; поля `id/title/severity/category/confidence/cvss/evidence/request/response/remediation/references/tags/source/firstSeen/lastSeen`; старое `recommendation` → `remediation`; отчёт и diff работают со старыми находками.
+- Scope guard (`lib/scope.js`): allowlist доменов/IP, поддомены цели, запрет внешних хостов, только http/https, защита от userinfo- и суффикс-обходов (IP без суффикс-матчинга).
+- Безопасный HTTP-клиент (`lib/http.js`): проверка scope на каждый запрос и каждый hop редиректа, учётные данные только в scope, rate limit (token bucket), timeout, лимит тела ответа и редиректов, safe mode (GET/HEAD/OPTIONS). Все запросы `web_scanner.js` переведены на него.
 - FFUF: `-mc`, rate/threads/timeout, словарь `wordlists/common.txt`.
 - Заголовки на apex + до 25 живых поддоменов.
 - JS-OSINT: inline, source maps, энтропия ключей.
 - Логи `scan.log`, Linux `xdg-open`, нормализация домена.
 - Конфиг `config.json` + CLI-флаги (`lib/config.js`, `--no-nmap`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--config`).
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
-- Тесты `node:test` (55 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (72 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -59,6 +61,8 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/report.js` — рендер HTML-отчёта.
 - `lib/tls.js` — сбор TLS-целей, проверка сертификатов, TLS-находки.
 - `lib/finding.js` — модель Finding v2: normalizeFinding, validateFinding, severityRank.
+- `lib/scope.js` — createScope: allowlist доменов/IP и проверка URL.
+- `lib/http.js` — createHttpClient: scope, auth, rate limit, timeout, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
 - `lib/auth.js` — нормализация cookie/headers и аргументы ffuf.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
@@ -71,11 +75,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **F0.2** — Scope guard + безопасный HTTP-клиент.
-2. **F0.3** — JSON/SARIF-экспорт и baseline.
-3. **F0.4** — Единая команда `npm run check`, CI и README.
+1. **F0.3** — JSON/SARIF-экспорт и baseline.
+2. **F0.4** — Единая команда `npm run check`, CI и README.
+3. **D1.1** — Профили аутентификации и роли.
 
 ## Журнал сессий
+
+### 2026-12-05 (F0.2)
+
+- Задача: F0.2 — Scope guard + безопасный HTTP-клиент.
+- Статус: done.
+- Изменено: `lib/scope.js` и `lib/http.js` (новые), `web_scanner.js` (все запросы на новом клиенте, убраны axios-инстанс и перехватчик auth), `tests/scope.test.js`, `tests/http.test.js`, этот файл.
+- Проверки: `npm test` — 72/72; `node --check` — без ошибок; `bash -n run.sh`; `npm audit --omit=dev` — 0.
+- Следующий шаг: **F0.3 — JSON/SARIF + baseline**.
+- Блокеры: нет.
+- Примечание: внешние JS/CDN-скрипты теперь пропускаются как вне scope (логируется в `scan.log`); ffuf и TLS-аудит (`lib/tls.js`) работают напрямую и не проходят через клиент.
 
 ### 2026-12-05 (F0.1)
 
