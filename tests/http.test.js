@@ -4,6 +4,7 @@ import http from "node:http";
 import {
     createHttpClient,
     createRateLimiter,
+    DEFAULT_MAX_BODY_BYTES,
     SAFE_METHODS,
 } from "../lib/http.js";
 import { createScope } from "../lib/scope.js";
@@ -55,6 +56,53 @@ test("клиент отправляет запрос и учётные данн�
             authorization: "Bearer token",
         });
         assert.deepEqual([...SAFE_METHODS], ["GET", "HEAD", "OPTIONS"]);
+    } finally {
+        await close(server);
+    }
+});
+
+test("auth не уходит при lenient TLS без явного opt-in", async () => {
+    let seenCookie = null;
+    const server = http.createServer((req, res) => {
+        seenCookie = req.headers.cookie ?? null;
+        res.end("ok");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            auth: { Cookie: "session=secret" },
+            rate: 0,
+            tls: "lenient",
+        });
+
+        await client.get(`http://127.0.0.1:${port}/`);
+        assert.equal(seenCookie, null, "cookie не должен уходить при lenient TLS");
+    } finally {
+        await close(server);
+    }
+});
+
+test("allowInsecureAuth разрешает auth при lenient TLS", async () => {
+    let seenCookie = null;
+    const server = http.createServer((req, res) => {
+        seenCookie = req.headers.cookie ?? null;
+        res.end("ok");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            auth: { Cookie: "session=secret" },
+            rate: 0,
+            tls: "lenient",
+            allowInsecureAuth: true,
+        });
+
+        await client.get(`http://127.0.0.1:${port}/`);
+        assert.equal(seenCookie, "session=secret");
     } finally {
         await close(server);
     }
@@ -321,6 +369,27 @@ test("клиент отклоняет ответ крупнее лимита", a
             scope: loopbackScope(),
             rate: 0,
             maxBodyBytes: 1000,
+        });
+
+        await assert.rejects(
+            () => client.get(`http://127.0.0.1:${port}/`),
+            (err) => err.code === "ERR_BODY_TOO_LARGE"
+        );
+    } finally {
+        await close(server);
+    }
+});
+
+test("клиент применяет лимит тела по умолчанию", async () => {
+    const server = http.createServer((req, res) => {
+        res.end(Buffer.alloc(DEFAULT_MAX_BODY_BYTES + 1, "x"));
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            rate: 0,
         });
 
         await assert.rejects(

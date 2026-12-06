@@ -5,6 +5,7 @@ import {
     classifyTlsError,
     buildTlsFindings,
 } from "../lib/tls.js";
+import { createScope } from "../lib/scope.js";
 
 test("buildTlsTargets добавляет apex и дедуплицирует живые хосты", () => {
     const targets = buildTlsTargets(
@@ -45,6 +46,26 @@ test("buildTlsTargets соблюдает лимит хостов", () => {
     assert.deepEqual(
         targets.map((target) => target.hostname),
         ["example.com", "a.example.com"]
+    );
+});
+
+test("buildTlsTargets отбрасывает хосты вне scope до лимита", () => {
+    const scope = createScope({ domain: "example.com" });
+    const targets = buildTlsTargets(
+        "https://example.com",
+        [
+            "https://evil.com",
+            "https://api.example.com",
+            "https://example.com.evil.com",
+            "https://b.example.com",
+        ],
+        2,
+        scope
+    );
+
+    assert.deepEqual(
+        targets.map((target) => target.url),
+        ["https://example.com", "https://api.example.com"]
     );
 });
 

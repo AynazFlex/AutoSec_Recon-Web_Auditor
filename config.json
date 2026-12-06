@@ -17,7 +17,8 @@
   },
   "auth": {
     "cookie": "",
-    "headers": {}
+    "headers": {},
+    "allowInsecureTls": false
   },
   "ffuf": {
     "threads": 20,

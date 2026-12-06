@@ -154,7 +154,7 @@ npm run check
   "httpConcurrency": 5,
   "timeoutsMinutes": { "subfinder": 10, "httpx": 15, "dnsx": 10, "nmap": 45, "ffuf": 15 },
   "nmap": { "enabled": true, "maxRate": 150, "hostTimeout": "300s", "fullPorts": false },
-  "auth": { "cookie": "", "headers": {} },
+  "auth": { "cookie": "", "headers": {}, "allowInsecureTls": false },
   "ffuf": { "threads": 20, "rate": 50, "timeoutSeconds": 10, "wordlist": "wordlists/common.txt" },
   "js": { "maxScripts": 30, "maxBytes": 5242880 },
   "output": { "formats": ["html"], "baseline": "" }
@@ -173,17 +173,20 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --cookie "session=abc123; csrftoken=xyz"
 ./run.sh example.com --header "Authorization: Bearer <token>" --header "X-Env: staging"
 
+# Self-signed стенд: разрешить auth при lenient TLS (небезопасно)
+./run.sh staging.example.com --cookie "session=abc" --insecure-auth-tls
+
 # Машиночитаемые отчёты для CI и baseline известных находок
 ./run.sh example.com --format html,json,sarif --baseline baseline.json
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--format`, `--baseline`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--insecure-auth-tls`, `--format`, `--baseline`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
 `--baseline <path>` фильтрует известные находки в JSON/SARIF-экспорте и управляет кодом возврата: если файла нет, он создаётся из текущего прогона; если есть — новые `critical`/`high` дают код `1` (для CI), а известные находки не считаются регрессией. `summary.json` и HTML-отчёт всегда содержат полный список находок.
 
-Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`), а не CLI: аргументы командной строки видны в списке процессов.
+Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTP-клиент использует strict TLS; для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`), а не CLI: аргументы командной строки видны в списке процессов.
 
 ### Коды возврата
 

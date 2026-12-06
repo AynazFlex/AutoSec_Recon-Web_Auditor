@@ -23,6 +23,18 @@ test("normalizeAuth удаляет переводы строк и небезоп
     });
 });
 
+test("normalizeAuth сохраняет opt-in для auth при lenient TLS", () => {
+    assert.equal(normalizeAuth({}).allowInsecureTls, false);
+    assert.equal(
+        normalizeAuth({ allowInsecureTls: true }).allowInsecureTls,
+        true
+    );
+    assert.equal(
+        normalizeAuth({ allowInsecureTls: "yes" }).allowInsecureTls,
+        false
+    );
+});
+
 test("buildAuthHeaders объединяет cookie и базовые заголовки", () => {
     const headers = buildAuthHeaders(
         { cookie: "session=abc", headers: { Authorization: "Bearer t" } },

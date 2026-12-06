@@ -20,18 +20,18 @@
 - Таймауты внешних утилит и корректные коды возврата (`lib/tools.js`).
 - Preflight-проверка `subfinder/httpx/dnsx/nmap/ffuf`.
 - Subdomain takeover по всем поддоменам, детект «висячих» CNAME.
-- Проверка TLS без отключения валидации для основных запросов.
+- Проверка TLS с валидацией сертификата; контентные запросы используют lenient TLS только без auth или при явном opt-in.
 - TLS-аудит apex + до 25 живых хостов (`lib/tls.js`): статус, издатель, срок действия, предупреждение об истечении за 30 дней.
 - Логика находок вынесена в `lib/findings.js`: заголовки, critical/medium/info для ffuf.
 - Интеграционный smoke (`tests/smoke.test.js`): локальный HTTP-стенд, полный прогон `web_scanner.js`, проверка summary, auth-заголовков и отчёта.
-- Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN.
+- Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN; при auth используется strict TLS, lenient — только через `--insecure-auth-tls`.
 - Полный диапазон портов: `nmap.fullPorts` + флаг `--full-ports` (1-65535).
 - Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
 - Санитизация Metasploit RC.
 - Единая модель находок: `critical/high/medium/low/info` + рекомендации.
 - Finding v2 (`lib/finding.js`): `normalizeFinding`, `validateFinding`, `severityRank`; поля `id/title/severity/category/confidence/cvss/evidence/request/response/remediation/references/tags/source/firstSeen/lastSeen`; старое `recommendation` → `remediation`; отчёт и diff работают со старыми находками.
 - Scope guard (`lib/scope.js`): allowlist доменов/IP, поддомены цели, запрет внешних хостов, только http/https, защита от userinfo- и суффикс-обходов (IP без суффикс-матчинга).
-- Безопасный HTTP-клиент (`lib/http.js`): проверка scope на каждый запрос и каждый hop редиректа, учётные данные только в scope, rate limit (token bucket), timeout, лимит тела ответа и редиректов, safe mode (GET/HEAD/OPTIONS). Все запросы `web_scanner.js` переведены на него.
+- Безопасный HTTP-клиент (`lib/http.js`): проверка scope на каждый запрос и каждый hop редиректа, учётные данные только в scope и только по strict TLS (lenient auth — явный opt-in), rate limit (token bucket), timeout, лимит тела ответа (5 МБ по умолчанию) и редиректов, safe mode (GET/HEAD/OPTIONS). Все HTTP-запросы `web_scanner.js` переведены на него; TLS-аудит фильтрует цели по scope.
 - FFUF: `-mc`, rate/threads/timeout, словарь `wordlists/common.txt`.
 - Заголовки на apex + до 25 живых поддоменов.
 - JS-OSINT: inline, source maps, энтропия ключей.
@@ -40,7 +40,8 @@
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
 - Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
 - F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
-- Тесты `node:test` (82 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
+- Тесты `node:test` (89 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -65,9 +66,9 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/tls.js` — сбор TLS-целей, проверка сертификатов, TLS-находки.
 - `lib/finding.js` — модель Finding v2: normalizeFinding, validateFinding, severityRank.
 - `lib/scope.js` — createScope: allowlist доменов/IP и проверка URL.
-- `lib/http.js` — createHttpClient: scope, auth, rate limit, timeout, редиректы, safe mode; createRateLimiter.
+- `lib/http.js` — createHttpClient: scope, auth только по strict TLS, rate limit, timeout, лимит тела, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
-- `lib/auth.js` — нормализация cookie/headers и аргументы ffuf.
+- `lib/auth.js` — нормализация cookie/headers, opt-in lenient TLS, аргументы ffuf.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
 - `lib/export/sarif.js` — SARIF 2.1.0 для CI.
@@ -87,6 +88,16 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 3. **D1.3** — API discovery.
 
 ## Журнал сессий
+
+### 2026-12-06 (аудит F0.1/F0.2)
+
+- Задача: проверка и исправление замечаний по F0.1/F0.2.
+- Статус: done.
+- Изменено: `lib/finding.js` (строгий CVSS), `lib/tls.js` (scope для TLS-целей), `lib/http.js` (лимит тела по умолчанию, auth только по strict TLS), `lib/auth.js` и `lib/config.js` (`allowInsecureTls` / `--insecure-auth-tls`), `web_scanner.js`, `config.json`, `README.md`, тесты, этот файл.
+- Проверки: `npm test` — 89/89; `npm run check` — синтаксис, `bash -n`, audit 0.
+- Следующий шаг: **D1.1 — профили аутентификации и роли**.
+- Блокеры: нет.
+- Примечание: auth по-прежнему уходит на HTTP-цели (как и раньше); TLS-аудит теперь не выходит за scope, а lenient TLS с auth требует явного opt-in.
 
 ### 2026-12-06 (F0.4)
 

@@ -130,6 +130,14 @@ const UA =
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 const AUTH_HEADERS = buildAuthHeaders(config.auth);
+const HAS_AUTH = Object.keys(AUTH_HEADERS).length > 0;
+
+// С учётными данными используем strict TLS, чтобы не отправлять cookie/token
+// по соединению с невалидным сертификатом. Lenient остаётся для обычного
+// сканирования хостов с самоподписанными сертификатами; явный opt-in —
+// auth.allowInsecureTls / --insecure-auth-tls.
+const AUTH_TLS_MODE =
+    HAS_AUTH && !config.auth.allowInsecureTls ? "strict" : "lenient";
 
 // Scope: целевой домен с поддоменами + явно разрешённый хост стенда.
 const scopeAllow = [];
@@ -152,8 +160,11 @@ const httpClient = createHttpClient({
     userAgent: UA,
     timeoutMs: 8000,
     maxRedirects: 3,
+    maxBodyBytes: config.js.maxBytes,
     rate: 10,
     safeMode: true,
+    tls: AUTH_TLS_MODE,
+    allowInsecureAuth: config.auth.allowInsecureTls === true,
 });
 
 let logStream = null;
@@ -278,7 +289,8 @@ async function checkAllTls(baseUrl) {
     const targets = buildTlsTargets(
         baseUrl,
         scanSummary.liveHosts,
-        config.maxLiveHosts
+        config.maxLiveHosts,
+        scope
     );
     const results = await mapLimit(targets, config.httpConcurrency, (target) =>
         checkTlsHost(target)

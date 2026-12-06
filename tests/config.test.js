@@ -127,6 +127,17 @@ test("CLI задаёт форматы экспорта и baseline", () => {
     assert.equal(config.output.baseline, "baseline.json");
 });
 
+test("CLI включает небезопасный auth при lenient TLS", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        cookie: "session=abc",
+        "insecure-auth-tls": true,
+    });
+
+    assert.equal(config.auth.allowInsecureTls, true);
+    assert.equal(loadConfig(missingConfig).auth.allowInsecureTls, false);
+});
+
 test("неизвестные форматы игнорируются, пустой список даёт html", () => {
     const config = loadConfig({
         ...missingConfig,

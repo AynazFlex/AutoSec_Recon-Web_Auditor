@@ -184,6 +184,21 @@ test("validateFinding отклоняет невалидный CVSS", () => {
     assert.equal(validateFinding({ cvss: "7.5" }).valid, true);
 });
 
+test("validateFinding не принимает CVSS неверного типа", () => {
+    for (const cvss of [true, false, [], [5], {}, " ", "  "]) {
+        assert.equal(
+            validateFinding({ cvss }).valid,
+            false,
+            `cvss ${JSON.stringify(cvss)} должен быть отклонён`
+        );
+        assert.equal(
+            normalizeFinding({ cvss }).cvss,
+            null,
+            `normalizeFinding должен обнулить ${JSON.stringify(cvss)}`
+        );
+    }
+});
+
 test("validateFinding отклоняет прочие невалидные поля", () => {
     assert.equal(validateFinding({ confidence: "bogus" }).valid, false);
     assert.equal(validateFinding({ category: "bad category" }).valid, false);
