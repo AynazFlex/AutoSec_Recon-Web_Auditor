@@ -21,6 +21,7 @@ import { buildAuthHeaders, buildAuthHeaderArgs } from "./lib/auth.js";
 import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
+import { writeExports } from "./lib/export/index.js";
 import {
     parseCli,
     loadConfig,
@@ -650,19 +651,68 @@ async function main() {
     );
 
     const reportPath = path.join(RUN_DIR, "report.html");
-    fs.writeFileSync(reportPath, renderReport(scanSummary), "utf-8");
+
+    let exportResult;
+    try {
+        exportResult = writeExports({
+            summary: scanSummary,
+            runDir: RUN_DIR,
+            formats: config.output.formats,
+            baselinePath: config.output.baseline,
+            domain: TARGET_DOMAIN,
+        });
+    } catch (err) {
+        console.error(
+            `\x1b[31m[-] Не удалось сформировать экспорт: ${err.message}\x1b[0m`
+        );
+        logStream?.end();
+        return 1;
+    }
+
+    if (config.output.formats.includes("html")) {
+        fs.writeFileSync(reportPath, renderReport(scanSummary), "utf-8");
+        console.log(
+            `\x1b[36m[*] Графический HTML-отчет сгенерирован:\x1b[0m ${reportPath}`
+        );
+    }
+
+    if (exportResult.baseline) {
+        if (exportResult.baseline.created) {
+            console.log(
+                `\x1b[36m[*] Baseline создан:\x1b[0m ${exportResult.baseline.path}`
+            );
+        } else {
+            console.log(
+                `\x1b[36m[*] Baseline:\x1b[0m известно ${exportResult.baseline.known}, новых ${exportResult.baseline.new}`
+            );
+        }
+    }
+    if (exportResult.files.json) {
+        console.log(
+            `\x1b[36m[*] JSON-экспорт:\x1b[0m ${exportResult.files.json}`
+        );
+    }
+    if (exportResult.files.sarif) {
+        console.log(
+            `\x1b[36m[*] SARIF-экспорт:\x1b[0m ${exportResult.files.sarif}`
+        );
+    }
 
     logStream?.end();
 
     console.log(`\n\x1b[32m[SUCCESS] Веб-аудит успешно завершен!\x1b[0m`);
     console.log(
-        `\x1b[36m[*] Графический HTML-отчет сгенерирован:\x1b[0m ${reportPath}`
-    );
-    console.log(
         `\x1b[36m[*] Находок: ${scanSummary.findings.length} (critical: ${
             scanSummary.findings.filter((f) => f.severity === "critical").length
         })\x1b[0m`
     );
+
+    if (exportResult.blocking) {
+        console.error(
+            "\x1b[31m[!] Обнаружены новые critical/high находки относительно baseline.\x1b[0m"
+        );
+        return 1;
+    }
 
     if (reachable === 0) {
         console.error(

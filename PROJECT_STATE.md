@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2) и F0.2 (scope + HTTP) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP) и F0.3 (JSON/SARIF + baseline) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **F0.3 — JSON/SARIF-экспорт и baseline** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **F0.4 — единая команда `npm run check`, CI и README** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -38,7 +38,8 @@
 - Логи `scan.log`, Linux `xdg-open`, нормализация домена.
 - Конфиг `config.json` + CLI-флаги (`lib/config.js`, `--no-nmap`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--config`).
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
-- Тесты `node:test` (72 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
+- Тесты `node:test` (82 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -66,20 +67,34 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
 - `lib/auth.js` — нормализация cookie/headers и аргументы ffuf.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
+- `lib/export/json.js` — стабильный JSON-экспорт находок.
+- `lib/export/sarif.js` — SARIF 2.1.0 для CI.
+- `lib/export/baseline.js` — baseline-снимок, фильтрация известных находок, blocking-проверка.
+- `lib/export/index.js` — запись `findings.json`/`findings.sarif` и bootstrap baseline.
 - `lib/config.js` — конфиг + CLI.
 - `wordlists/common.txt` — базовый словарь.
-- `tests/` — unit-тесты.
+- `tests/` — unit-тесты (`tests/fixtures/export/` — golden-фикстуры).
 - `config.json` — параметры сканирования.
 
 ## Ближайшие задачи (по приоритету)
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **F0.3** — JSON/SARIF-экспорт и baseline.
-2. **F0.4** — Единая команда `npm run check`, CI и README.
-3. **D1.1** — Профили аутентификации и роли.
+1. **F0.4** — Единая команда `npm run check`, CI и README.
+2. **D1.1** — Профили аутентификации и роли.
+3. **D1.2a** — Краулер: ссылки и формы.
 
 ## Журнал сессий
+
+### 2026-12-06 (F0.3)
+
+- Задача: F0.3 — JSON/SARIF-экспорт и baseline.
+- Статус: done.
+- Изменено: `lib/export/json.js`, `lib/export/sarif.js`, `lib/export/baseline.js`, `lib/export/index.js` (новые), `lib/config.js` (`--format`, `--baseline`, `output`), `scanner.js`, `web_scanner.js`, `config.json`, `README.md`, `tests/export.test.js`, `tests/fixtures/export/*`, `tests/config.test.js`, `tests/smoke.test.js`, этот файл.
+- Проверки: `npm test` — 82/82; `node --check` — без ошибок; `bash -n run.sh`; `npm audit --omit=dev` — 0.
+- Следующий шаг: **F0.4 — `npm run check`, CI и README**.
+- Блокеры: нет.
+- Примечание: baseline применяется на финальном веб-этапе; при отсутствии файла создаётся из текущего прогона, при наличии новые critical/high дают код 1. `summary.json` и HTML всегда содержат полный список находок.
 
 ### 2026-12-05 (F0.2)
 

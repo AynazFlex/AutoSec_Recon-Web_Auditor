@@ -28,5 +28,9 @@
   "js": {
     "maxScripts": 30,
     "maxBytes": 5242880
+  },
+  "output": {
+    "formats": ["html"],
+    "baseline": ""
   }
 }

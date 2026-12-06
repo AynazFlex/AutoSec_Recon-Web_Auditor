@@ -38,6 +38,7 @@
 * Все данные экранируются перед вставкой в HTML.
 * Отчёт открывается офлайн и пригоден для передачи заказчику одним файлом.
 * Сравнение с предыдущим прогоном: новые, исчезнувшие и сохранившиеся находки + `diff.json`.
+* Машиночитаемый экспорт: стабильный `findings.json`, SARIF 2.1.0 и baseline для CI (`--format`, `--baseline`).
 * Автоматическое открытие отчета в браузере по завершении сканирования (macOS и Linux).
 
 ---
@@ -155,7 +156,8 @@ npm test
   "nmap": { "enabled": true, "maxRate": 150, "hostTimeout": "300s", "fullPorts": false },
   "auth": { "cookie": "", "headers": {} },
   "ffuf": { "threads": 20, "rate": 50, "timeoutSeconds": 10, "wordlist": "wordlists/common.txt" },
-  "js": { "maxScripts": 30, "maxBytes": 5242880 }
+  "js": { "maxScripts": 30, "maxBytes": 5242880 },
+  "output": { "formats": ["html"], "baseline": "" }
 }
 ```
 
@@ -170,16 +172,23 @@ node scanner.js example.com --config ./configs/aggressive.json
 # Аутентифицированный скан: cookie и дополнительные заголовки
 ./run.sh example.com --cookie "session=abc123; csrftoken=xyz"
 ./run.sh example.com --header "Authorization: Bearer <token>" --header "X-Env: staging"
+
+# Машиночитаемые отчёты для CI и baseline известных находок
+./run.sh example.com --format html,json,sarif --baseline baseline.json
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--format`, `--baseline`, `--full-ports`, `--no-nmap`, `-h/--help`.
+
+Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
+
+`--baseline <path>` фильтрует известные находки в JSON/SARIF-экспорте и управляет кодом возврата: если файла нет, он создаётся из текущего прогона; если есть — новые `critical`/`high` дают код `1` (для CI), а известные находки не считаются регрессией. `summary.json` и HTML-отчёт всегда содержат полный список находок.
 
 Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`), а не CLI: аргументы командной строки видны в списке процессов.
 
 ### Коды возврата
 
 * `0` — все этапы выполнены;
-* `1` — отсутствуют зависимости, домен некорректен или один из этапов сканирования завершился ошибкой (подробности в `scan.log`).
+* `1` — отсутствуют зависимости, домен некорректен, один из этапов сканирования завершился ошибкой (подробности в `scan.log`) или при `--baseline` найдены новые `critical`/`high`.
 
 ### Ограничения
 
@@ -217,6 +226,8 @@ scans/
         ├── scan_example_com_metasploit.rc  # Готовый скрипт для Metasploit
         ├── ffuf_out.json                 # Результаты веб-фаззинга
         ├── diff.json                     # Новые/исчезнувшие/сохранившиеся находки
+        ├── findings.json                 # Стабильный JSON-экспорт (--format json)
+        ├── findings.sarif                # SARIF 2.1.0 для CI (--format sarif)
         └── report.html                   # Интерактивный HTML-дашборд
 ```
 
@@ -235,6 +246,7 @@ scans/
 │   ├── findings.js     # Классификация находок по заголовкам и ffuf
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
+│   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI
 │   └── report.js       # Рендер HTML-отчёта
 ├── wordlists/
 │   └── common.txt      # Базовый словарь для ffuf

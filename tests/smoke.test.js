@@ -56,6 +56,7 @@ test(
         );
         const wordlist = path.join(workDir, "wordlist.txt");
         fs.writeFileSync(wordlist, "robots.txt\n", "utf-8");
+        const baselinePath = path.join(workDir, "baseline.json");
 
         // Готовим два прогона: web_scanner выберет самый свежий и сравнит с предыдущим.
         const scanRoot = path.join(workDir, "scans", "smoke_local");
@@ -126,6 +127,10 @@ test(
                     "1",
                     "--wordlist",
                     wordlist,
+                    "--format",
+                    "html,json,sarif",
+                    "--baseline",
+                    baselinePath,
                     "--cookie",
                     "session=smoke",
                     "--header",
@@ -180,6 +185,34 @@ test(
             assert.ok(
                 fs.existsSync(path.join(scanRoot, runDir, "diff.json"))
             );
+
+            const jsonPath = path.join(scanRoot, runDir, "findings.json");
+            const sarifPath = path.join(scanRoot, runDir, "findings.sarif");
+            assert.ok(fs.existsSync(jsonPath));
+            assert.ok(fs.existsSync(sarifPath));
+            assert.ok(fs.existsSync(baselinePath));
+
+            const exported = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
+            assert.equal(exported.schemaVersion, "1.0");
+            assert.equal(exported.target.domain, "smoke.local");
+            assert.equal(exported.counts.total, summary.findings.length);
+            assert.equal(
+                exported.baseline.created,
+                true,
+                "первый прогон должен создать baseline"
+            );
+
+            const sarif = JSON.parse(fs.readFileSync(sarifPath, "utf-8"));
+            assert.equal(sarif.version, "2.1.0");
+            assert.equal(
+                sarif.runs[0].results.length,
+                summary.findings.length
+            );
+
+            const baseline = JSON.parse(
+                fs.readFileSync(baselinePath, "utf-8")
+            );
+            assert.ok(baseline.findings.length > 0);
 
             const reportPath = path.join(scanRoot, runDir, "report.html");
             const report = fs.readFileSync(reportPath, "utf-8");

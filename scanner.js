@@ -18,6 +18,7 @@ import {
     printUsage,
     minutesToMs,
 } from "./lib/config.js";
+import { writeExports } from "./lib/export/index.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -535,6 +536,32 @@ async function main() {
 
     logStream?.end();
     saveSummary();
+
+    try {
+        const exportResult = writeExports({
+            summary: scanSummary,
+            runDir: RUN_DIR,
+            formats: config.output.formats,
+            baselinePath: config.output.baseline,
+            domain: TARGET_DOMAIN,
+            createBaselineIfMissing: false,
+        });
+        if (exportResult.files.json) {
+            console.log(
+                `\x1b[36m[*] JSON-экспорт:\x1b[0m ${exportResult.files.json}`
+            );
+        }
+        if (exportResult.files.sarif) {
+            console.log(
+                `\x1b[36m[*] SARIF-экспорт:\x1b[0m ${exportResult.files.sarif}`
+            );
+        }
+    } catch (err) {
+        console.error(
+            `\x1b[31m[-] Не удалось сформировать экспорт: ${err.message}\x1b[0m`
+        );
+        return 1;
+    }
 
     if (failures.length > 0) {
         console.error(

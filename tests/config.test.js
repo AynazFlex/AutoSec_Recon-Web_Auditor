@@ -116,6 +116,27 @@ test("minutesToMs переводит минуты в миллисекунды", 
     assert.equal(minutesToMs(0), 60000);
 });
 
+test("CLI задаёт форматы экспорта и baseline", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        format: "json, sarif,json",
+        baseline: "baseline.json",
+    });
+
+    assert.deepEqual(config.output.formats, ["json", "sarif"]);
+    assert.equal(config.output.baseline, "baseline.json");
+});
+
+test("неизвестные форматы игнорируются, пустой список даёт html", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        format: "bogus",
+    });
+
+    assert.deepEqual(config.output.formats, ["html"]);
+    assert.equal(DEFAULT_CONFIG.output.formats[0], "html");
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));
