@@ -11,7 +11,8 @@
     "start": "./run.sh",
     "scan": "node scanner.js",
     "web": "node web_scanner.js",
-    "test": "node --test"
+    "test": "node --test",
+    "check": "npm test && node --check scanner.js && node --check web_scanner.js && bash -n run.sh && npm audit --omit=dev"
   },
   "keywords": [
     "security",

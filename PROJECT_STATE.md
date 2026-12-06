@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP) и F0.3 (JSON/SARIF + baseline) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline) и F0.4 (`npm run check` + CI) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **F0.4 — единая команда `npm run check`, CI и README** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **D1.1 — профили аутентификации и роли** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -39,11 +39,13 @@
 - Конфиг `config.json` + CLI-флаги (`lib/config.js`, `--no-nmap`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--config`).
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
 - Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
+- F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
 - Тесты `node:test` (82 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
 ```bash
+npm run check   # test + syntax + bash -n + audit
 npm test
 node --check scanner.js
 node --check web_scanner.js
@@ -80,11 +82,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **F0.4** — Единая команда `npm run check`, CI и README.
-2. **D1.1** — Профили аутентификации и роли.
-3. **D1.2a** — Краулер: ссылки и формы.
+1. **D1.1** — Профили аутентификации и роли.
+2. **D1.2a** — Краулер: ссылки и формы.
+3. **D1.3** — API discovery.
 
 ## Журнал сессий
+
+### 2026-12-06 (F0.4)
+
+- Задача: F0.4 — единая команда `npm run check`, CI и README.
+- Статус: done.
+- Изменено: `package.json` (`check`), `.github/workflows/ci.yml` (`npm run check`), `README.md`, этот файл.
+- Проверки: `npm run check` — 82/82, синтаксис, `bash -n`, audit 0.
+- Следующий шаг: **D1.1 — профили аутентификации и роли**.
+- Блокеры: нет.
+- Примечание: README уже описывает флаги F0.3 (`--format`, `--baseline`) и коды возврата; CI теперь запускает ту же команду, что и локальная проверка.
 
 ### 2026-12-06 (F0.3)
 
