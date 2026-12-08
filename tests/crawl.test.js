@@ -5,6 +5,8 @@ import {
     isAllowedByRobots,
     extractLinks,
     extractForms,
+    extractScripts,
+    extractJsEndpoints,
     extractQueryParameters,
     parseSitemapUrls,
     normalizeCrawlUrl,
@@ -107,6 +109,68 @@ test("extractForms собирает action, метод и поля без зна
     assert.ok(!serialized.includes("token-value"));
 });
 
+test("extractScripts разделяет внешние и inline-скрипты", () => {
+    const html = `
+<script src="/app.js"></script>
+<script src="/app.js"></script>
+<script src="https://cdn.example.net/lib.js"></script>
+<script>window.boot = true;</script>
+<script type="application/json">{"a":1}</script>
+`;
+
+    const scripts = extractScripts(html, "https://example.com/page");
+
+    assert.deepEqual(scripts.external, [
+        "https://example.com/app.js",
+        "https://cdn.example.net/lib.js",
+    ]);
+    assert.deepEqual(scripts.inline, [
+        "window.boot = true;",
+        '{"a":1}',
+    ]);
+});
+
+test("extractJsEndpoints находит API-вызовы и отбрасывает чужое/статику", () => {
+    const content = `
+fetch("/api/v1/users?page=1&limit=20", { method: "POST" });
+axios.get('/api/v1/items');
+axios({ method: 'PUT', url: "/api/v2/orders" });
+$.post("/api/v1/login", {});
+$.ajax({ url: "/internal/stats" });
+const xhr = new XMLHttpRequest();
+xhr.open("DELETE", "/api/v1/session");
+const baseURL = "/api/v3";
+const user = "/api/v1/users/:id";
+const team = \`/api/v1/teams/\${teamId}\`;
+const external = "https://other.test/api/x";
+const asset = "/static/app.js";
+`;
+
+    const endpoints = extractJsEndpoints(
+        content,
+        "https://example.com/dashboard"
+    );
+    const byUrl = Object.fromEntries(
+        endpoints.map((endpoint) => [endpoint.url, endpoint])
+    );
+
+    assert.equal(byUrl["/api/v1/users?page=1&limit=20"].method, "POST");
+    assert.deepEqual(byUrl["/api/v1/users?page=1&limit=20"].parameters, [
+        "page",
+        "limit",
+    ]);
+    assert.equal(byUrl["/api/v1/items"].method, "GET");
+    assert.equal(byUrl["/api/v2/orders"].method, "PUT");
+    assert.equal(byUrl["/api/v1/login"].method, "POST");
+    assert.ok(byUrl["/internal/stats"]);
+    assert.equal(byUrl["/api/v1/session"].method, "DELETE");
+    assert.ok(byUrl["/api/v3"]);
+    assert.ok(byUrl["/api/v1/users/:id"]);
+    assert.ok(byUrl["/api/v1/teams/${teamId}"]);
+    assert.equal(byUrl["https://other.test/api/x"], undefined);
+    assert.equal(byUrl["/static/app.js"], undefined);
+});
+
 test("extractQueryParameters и parseSitemapUrls", () => {
     assert.deepEqual(
         extractQueryParameters("https://example.com/?a=1&b=2&a=3"),
@@ -160,7 +224,11 @@ test("crawlSite обходит same-origin, уважает robots, глубин�
         [
             `${origin}/`,
             page(
-                `<html><head><title>Home</title></head><body>
+                `<html><head><title>Home</title>
+                 <script src="/app.js"></script>
+                 <script src="https://cdn.other/app.js"></script>
+                 <script>boot("/api/v1/boot");</script>
+                 </head><body>
                  <a href="/about">About</a>
                  <a href="/about#frag">About again</a>
                  <a href="/private/secret">Private</a>
@@ -206,11 +274,15 @@ test("crawlSite обходит same-origin, уважает robots, глубин�
         return pages.get(url);
     };
 
+    const inlineScripts = [];
     const inventory = await crawlSite({
         startUrl: `${origin}/`,
         fetchPage,
         maxDepth: 2,
         maxPages: 20,
+        onInlineScript: (pageUrl, content) => {
+            inlineScripts.push({ pageUrl, content });
+        },
         now: () => new Date("2026-01-01T00:00:00Z"),
     });
 
@@ -231,6 +303,15 @@ test("crawlSite обходит same-origin, уважает robots, глубин�
     assert.equal(inventory.forms[0].hasPassword, true);
     assert.equal(inventory.stats.skippedRobots, 1);
     assert.ok(inventory.stats.externalLinks >= 1);
+    assert.deepEqual(inventory.scripts, [
+        { url: `${origin}/app.js`, page: `${origin}/` },
+    ]);
+    assert.equal(inventory.stats.scriptsFound, 1);
+    assert.equal(inventory.stats.inlineScriptsFound, 1);
+    assert.equal(inventory.stats.externalScripts, 1);
+    assert.equal(inlineScripts.length, 1);
+    assert.equal(inlineScripts[0].pageUrl, `${origin}/`);
+    assert.equal(inlineScripts[0].content, 'boot("/api/v1/boot");');
     assert.ok(
         inventory.links.some(
             (link) =>

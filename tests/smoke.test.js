@@ -106,7 +106,8 @@ test(
             if (req.url === "/") {
                 res.writeHead(200, { "Content-Type": "text/html" });
                 res.end(
-                    "<html><head><title>smoke</title></head><body>smoke" +
+                    "<html><head><title>smoke</title>" +
+                        '<script src="/app.js"></script></head><body>smoke' +
                         '<a href="/about">About</a>' +
                         '<form action="/login" method="post">' +
                         '<input name="user"><input type="password" name="pass"></form>' +
@@ -155,6 +156,19 @@ test(
                 res.writeHead(200, { "Content-Type": "text/html" });
                 res.end(
                     "<html><head><title>From sitemap</title></head></html>"
+                );
+                return;
+            }
+
+            if (req.url === "/app.js") {
+                res.writeHead(200, {
+                    "Content-Type": "application/javascript",
+                });
+                res.end(
+                    'fetch("/api/v1/users?page=1&limit=20", { method: "POST" });' +
+                        'axios.get("/api/v1/items");' +
+                        '$.ajax({ url: "/internal/stats" });' +
+                        'const external = "https://other.test/api/secret";'
                 );
                 return;
             }
@@ -275,6 +289,23 @@ test(
                 !JSON.stringify(inventory).includes("session=smoke"),
                 "cookie не должен попадать в инвентарь краулера"
             );
+            assert.ok(
+                inventory.scripts.some(
+                    (script) => script.url === `${baseUrl}/app.js`
+                ),
+                "внешний JS должен попасть в инвентарь"
+            );
+
+            const endpointUrls = summary.jsEndpoints.map(
+                (endpoint) => endpoint.url
+            );
+            assert.ok(endpointUrls.includes("/api/v1/users?page=1&limit=20"));
+            assert.ok(endpointUrls.includes("/api/v1/items"));
+            assert.ok(endpointUrls.includes("/internal/stats"));
+            assert.ok(
+                !endpointUrls.some((url) => url.includes("other.test")),
+                "внешние endpoint'ы не должны попадать в инвентарь"
+            );
 
             const jsonPath = path.join(scanRoot, runDir, "findings.json");
             const sarifPath = path.join(scanRoot, runDir, "findings.sarif");
@@ -309,6 +340,8 @@ test(
             assert.ok(report.includes("TLS по хостам"));
             assert.ok(report.includes("Динамика с прошлого прогона"));
             assert.ok(report.includes("Краулер: страницы, формы и параметры"));
+            assert.ok(report.includes("JS endpoints"));
+            assert.ok(report.includes("/api/v1/users?page=1&amp;limit=20"));
             assert.ok(report.includes("smoke.local"));
             assert.ok(!report.includes("cdn.tailwindcss.com"));
             assert.ok(!/<script\s+src=/i.test(report));

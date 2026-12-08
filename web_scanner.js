@@ -27,7 +27,7 @@ import {
 } from "./lib/auth.js";
 import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
-import { crawlSite, buildCrawlFindings } from "./lib/crawl.js";
+import { crawlSite, buildCrawlFindings, extractScripts, extractJsEndpoints } from "./lib/crawl.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
 import {
@@ -101,6 +101,7 @@ let scanSummary = {
     cms: "Не определено",
     server: "Не определено",
     jsSecrets: [],
+    jsEndpoints: [],
     tls: null,
     tlsHosts: [],
     authRoles: [],
@@ -540,12 +541,17 @@ async function fetchText(url) {
         : String(response.data ?? "");
 }
 
+let crawlInlineScripts = [];
+let crawlInlineBytes = 0;
+
 async function crawlSiteContent(baseUrl) {
     console.log(
         `\n\x1b[34m--- ЭТАП 5: Краулер ссылок и форм ---\x1b[0m`
     );
 
     scanSummary.crawl = null;
+    crawlInlineScripts = [];
+    crawlInlineBytes = 0;
 
     if (!config.crawl.enabled) {
         console.log("  \x1b[36m[*] Краулер отключён (crawl.enabled=false)\x1b[0m");
@@ -560,9 +566,17 @@ async function crawlSiteContent(baseUrl) {
             maxPages: config.crawl.maxPages,
             maxForms: config.crawl.maxForms,
             maxLinks: config.crawl.maxLinks,
+            maxScripts: config.crawl.maxScripts,
             maxSitemapUrls: config.crawl.maxSitemapUrls,
             respectRobots: config.crawl.respectRobots,
             userAgent: UA,
+            onInlineScript: (pageUrl, content) => {
+                if (crawlInlineScripts.length >= 200) return;
+                if (content.length > 512 * 1024) return;
+                if (crawlInlineBytes + content.length > 2 * 1024 * 1024) return;
+                crawlInlineBytes += content.length;
+                crawlInlineScripts.push({ url: pageUrl, inline: content });
+            },
         });
 
         scanSummary.crawl = inventory;
@@ -578,7 +592,7 @@ async function crawlSiteContent(baseUrl) {
         }
 
         console.log(
-            `  \x1b[36m[*] Страниц: ${inventory.stats.pagesFetched}, ссылок: ${inventory.stats.linksFound}, форм: ${inventory.stats.formsFound}, параметров: ${inventory.stats.parametersFound}\x1b[0m`
+            `  \x1b[36m[*] Страниц: ${inventory.stats.pagesFetched}, ссылок: ${inventory.stats.linksFound}, форм: ${inventory.stats.formsFound}, скриптов: ${inventory.stats.scriptsFound}, параметров: ${inventory.stats.parametersFound}\x1b[0m`
         );
     } catch (err) {
         logLine(`[crawl] ${err.message}`);
@@ -631,7 +645,7 @@ async function detectCMS(baseUrl) {
     }
 }
 
-function scanJsContent(scriptUrl, content, seenMatches) {
+function scanJsContent(scriptUrl, content, seenMatches, pageUrl, seenEndpoints) {
     const pushUnique = (type, matches, limit = 3) => {
         const unique = [];
         for (const match of matches) {
@@ -703,6 +717,18 @@ function scanJsContent(scriptUrl, content, seenMatches) {
                 "Отзовите токен через @BotFather и перенесите работу с API на сервер.",
         });
     }
+
+    if (seenEndpoints) {
+        for (const endpoint of extractJsEndpoints(content, pageUrl || scriptUrl)) {
+            if (seenEndpoints.has(endpoint.url)) continue;
+            seenEndpoints.add(endpoint.url);
+            if (scanSummary.jsEndpoints.length >= 300) break;
+            scanSummary.jsEndpoints.push({
+                ...endpoint,
+                source: scriptUrl,
+            });
+        }
+    }
 }
 
 async function extractAndScanJs(baseUrl) {
@@ -711,37 +737,56 @@ async function extractAndScanJs(baseUrl) {
     );
 
     scanSummary.jsSecrets = [];
+    scanSummary.jsEndpoints = [];
 
     try {
         const html = await fetchText(baseUrl);
         const candidates = [];
-        const tagRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        const baseScripts = extractScripts(html, baseUrl);
 
-        for (const match of html.matchAll(tagRegex)) {
-            const src = match[1].match(/\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
-            if (src) {
-                try {
-                    candidates.push({
-                        url: new URL(src, baseUrl).href,
-                        inline: null,
-                    });
-                } catch {
-                    // Некорректный src — пропускаем.
-                }
-            } else if (match[2].trim()) {
-                candidates.push({ url: baseUrl, inline: match[2] });
-            }
+        for (const url of baseScripts.external) {
+            candidates.push({ url, inline: null, pageUrl: baseUrl });
+        }
+        for (const content of baseScripts.inline) {
+            candidates.push({ url: baseUrl, inline: content, pageUrl: baseUrl });
+        }
+
+        const crawlScripts = Array.isArray(scanSummary.crawl?.scripts)
+            ? scanSummary.crawl.scripts
+            : [];
+        for (const script of crawlScripts) {
+            candidates.push({
+                url: script.url,
+                inline: null,
+                pageUrl: script.page || baseUrl,
+            });
+        }
+
+        for (const script of crawlInlineScripts) {
+            candidates.push({
+                url: script.url,
+                inline: script.inline,
+                pageUrl: script.url,
+            });
         }
 
         const seenUrls = new Set();
-        const uniqueCandidates = candidates.filter((candidate) => {
-            if (candidate.inline !== null) return true;
-            if (seenUrls.has(candidate.url)) return false;
-            seenUrls.add(candidate.url);
-            return true;
-        });
+        const seenInline = new Set();
+        const uniqueCandidates = [];
+
+        for (const candidate of candidates) {
+            if (candidate.inline !== null) {
+                if (seenInline.has(candidate.inline)) continue;
+                seenInline.add(candidate.inline);
+            } else {
+                if (seenUrls.has(candidate.url)) continue;
+                seenUrls.add(candidate.url);
+            }
+            uniqueCandidates.push(candidate);
+        }
 
         const seenMatches = new Set();
+        const seenEndpoints = new Set();
         let processed = 0;
 
         for (const candidate of uniqueCandidates.slice(0, config.js.maxScripts)) {
@@ -755,22 +800,41 @@ async function extractAndScanJs(baseUrl) {
             }
             if (!content) continue;
 
-            scanJsContent(candidate.url, content, seenMatches);
+            scanJsContent(
+                candidate.url,
+                content,
+                seenMatches,
+                candidate.pageUrl,
+                seenEndpoints
+            );
             processed += 1;
 
             const cleanUrl = candidate.url.split("?")[0];
             if (candidate.inline === null && cleanUrl.endsWith(".js")) {
-                const sourceMap = await fetchText(`${candidate.url}.map`).catch(
-                    () => null
-                );
+                let mapUrl;
+                try {
+                    const parsed = new URL(candidate.url);
+                    parsed.pathname = `${parsed.pathname}.map`;
+                    mapUrl = parsed.toString();
+                } catch {
+                    mapUrl = `${candidate.url}.map`;
+                }
+
+                const sourceMap = await fetchText(mapUrl).catch(() => null);
                 if (sourceMap) {
-                    scanJsContent(`${candidate.url}.map`, sourceMap, seenMatches);
+                    scanJsContent(
+                        mapUrl,
+                        sourceMap,
+                        seenMatches,
+                        candidate.pageUrl,
+                        seenEndpoints
+                    );
                 }
             }
         }
 
         console.log(
-            `  \x1b[36m[*] Проанализировано JS-файлов/блоков: ${processed}\x1b[0m`
+            `  \x1b[36m[*] Проанализировано JS-файлов/блоков: ${processed}; endpoint'ов: ${scanSummary.jsEndpoints.length}\x1b[0m`
         );
     } catch (err) {
         logLine(`[js] ${err.message}`);

@@ -38,6 +38,7 @@
     "maxPages": 50,
     "maxForms": 100,
     "maxLinks": 1000,
+    "maxScripts": 200,
     "maxSitemapUrls": 200,
     "respectRobots": true
   },

@@ -61,6 +61,15 @@ function maliciousSummary() {
             },
         ],
         jsSecrets: [{ script: XSS, type: XSS, matches: [XSS] }],
+        jsEndpoints: [
+            {
+                url: `/api/${XSS}`,
+                kind: XSS,
+                method: XSS,
+                parameters: [XSS],
+                source: XSS,
+            },
+        ],
         crawl: {
             stats: {
                 pagesFetched: 1,
@@ -137,6 +146,13 @@ test("renderReport показывает инвентарь краулера", ()
     assert.ok(html.includes("Краулер: страницы, формы и параметры"));
     assert.ok(html.includes("Query-параметры"));
     assert.ok(!html.includes("Формы не обнаружены"));
+});
+
+test("renderReport показывает JS endpoints", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("JS endpoints (1)"));
+    assert.ok(html.includes("ИСТОЧНИК"));
 });
 
 test("renderReport корректно работает с пустым summary", () => {

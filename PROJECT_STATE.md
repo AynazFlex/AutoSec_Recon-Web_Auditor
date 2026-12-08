@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли) и D1.2a (краулер: ссылки и формы) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы) и D1.2b (краулер: JS/параметры) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **D1.2b — краулер: JS/параметры** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **D1.3 — API discovery** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -43,7 +43,8 @@
 - Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
 - D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
 - D1.2a (`lib/crawl.js`): same-origin краулер с `robots.txt` (группы User-agent, Allow/Disallow, wildcard/`$`), `sitemap.xml` (включая индекс), ограничением глубины/страниц/форм/ссылок; инвентарь страниц, ссылок, форм и query-параметров в `inventory.json` и `summary.crawl`; формы не отправляются, значения полей не сохраняются; пассивные находки `crawl` для пароля в GET-форме (medium) и HTTP-action со страницы HTTPS (high); флаги `--no-crawl`, `--crawl-depth`, `--crawl-pages`.
-- Тесты `node:test` (116 шт.), включая интеграционный прогон auth-ролей и краулера на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- D1.2b (`lib/crawl.js`, `web_scanner.js`): внешние JS всех crawled-страниц в `inventory.scripts`, inline-скрипты через callback (не сохраняются в инвентарь), JS-OSINT сканирует скрипты/инлайн-блоки со всех страниц; `extractJsEndpoints` находит same-origin пути из fetch/axios/jQuery/XHR, url-свойств и шаблонов (`:id`, `${id}`), дедуплицирует их и сохраняет в `summary.jsEndpoints`; секция «JS endpoints» в отчёте; лимит `crawl.maxScripts`.
+- Тесты `node:test` (119 шт.), включая интеграционный прогон auth-ролей, краулера и JS-endpoint'ов на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -70,7 +71,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/scope.js` — createScope: allowlist доменов/IP и проверка URL.
 - `lib/http.js` — createHttpClient: scope, auth только по strict TLS, rate limit, timeout, лимит тела, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
-- `lib/crawl.js` — crawlSite, extractLinks/extractForms, robots/sitemap, buildCrawlFindings.
+- `lib/crawl.js` — crawlSite, extractLinks/extractForms/extractScripts/extractJsEndpoints, robots/sitemap, buildCrawlFindings.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
@@ -86,11 +87,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **D1.2b** — Краулер: JS/параметры.
-2. **D1.3** — API discovery.
-3. **D1.4** — инвентарь технологий и зависимостей.
+1. **D1.3** — API discovery.
+2. **D1.4** — инвентарь технологий и зависимостей.
+3. **D1.5** — хранилище инвентаря.
 
 ## Журнал сессий
+
+### 2026-12-08 (D1.2b)
+
+- Задача: D1.2b — краулер: JS/параметры.
+- Статус: done.
+- Изменено: `lib/crawl.js` (extractScripts, extractJsEndpoints, скрипты в инвентаре, callback для inline, `maxScripts`), `web_scanner.js` (сбор JS со всех crawled-страниц, `summary.jsEndpoints`, дедупликация), `lib/config.js` / `config.json` (`crawl.maxScripts`), `lib/report.js` (секция «JS endpoints»), `README.md`, `tests/crawl.test.js`, `tests/config.test.js`, `tests/report.test.js`, `tests/smoke.test.js`, этот файл.
+- Проверки: `npm test` — 119/119; `node --check` — без ошибок.
+- Следующий шаг: **D1.3 — API discovery**.
+- Блокеры: нет.
+- Примечание: inline-скрипты сканируются, но не сохраняются в `inventory.json`; endpoint'ы только same-origin, внешние и статические ассеты отбрасываются, сами endpoint'ы не вызываются.
 
 ### 2026-12-08 (D1.2a)
 

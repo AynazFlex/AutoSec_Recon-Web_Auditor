@@ -201,6 +201,7 @@ test("CLI настраивает краулер и может его отклю�
     assert.equal(enabled.crawl.enabled, true);
     assert.equal(enabled.crawl.maxDepth, 3);
     assert.equal(enabled.crawl.maxPages, 10);
+    assert.equal(enabled.crawl.maxScripts, 200);
 
     const disabled = loadConfig({ ...missingConfig, "no-crawl": true });
     assert.equal(disabled.crawl.enabled, false);
