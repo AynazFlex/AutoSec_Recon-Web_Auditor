@@ -17,7 +17,14 @@ import {
     buildTlsFindings,
 } from "./lib/tls.js";
 import { buildHeaderFindings, buildFuzzFindings } from "./lib/findings.js";
-import { buildAuthHeaders, buildAuthHeaderArgs } from "./lib/auth.js";
+import {
+    buildAuthHeaders,
+    buildAuthHeaderArgs,
+    getAuthProfiles,
+    resolveAuthProfile,
+    compareRoleResponses,
+    buildAuthRoleFindings,
+} from "./lib/auth.js";
 import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
@@ -95,6 +102,8 @@ let scanSummary = {
     jsSecrets: [],
     tls: null,
     tlsHosts: [],
+    authRoles: [],
+    authRoleDiffs: [],
     findings: [],
     diff: null,
 };
@@ -118,7 +127,7 @@ if (!Array.isArray(scanSummary.findings)) scanSummary.findings = [];
 if (!Array.isArray(scanSummary.liveHosts)) scanSummary.liveHosts = [];
 
 // Повторный запуск веб-аудита не должен дублировать его собственные находки.
-const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js"]);
+const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth"]);
 scanSummary.findings = scanSummary.findings.filter(
     (finding) => !WEB_CATEGORIES.has(finding.category)
 );
@@ -129,15 +138,37 @@ const UA =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-const AUTH_HEADERS = buildAuthHeaders(config.auth);
+// Профили ролей: cookie/header/token на профиль из auth.profiles.
+// Профиль без учётных данных (guest) допустим как baseline для сравнения.
+const AUTH_PROFILES = getAuthProfiles(config.auth);
+const ACTIVE_PROFILE_NAME = String(config.auth.profile || "").trim();
+
+if (
+    ACTIVE_PROFILE_NAME &&
+    !AUTH_PROFILES.some((profile) => profile.name === ACTIVE_PROFILE_NAME)
+) {
+    console.error(
+        `\x1b[31m[-] Неизвестный auth-профиль "${ACTIVE_PROFILE_NAME}". ` +
+            `Доступны: ${AUTH_PROFILES.map((profile) => profile.name).join(", ") || "нет"}\x1b[0m`
+    );
+    process.exit(1);
+}
+
+const ACTIVE_AUTH = ACTIVE_PROFILE_NAME
+    ? resolveAuthProfile(config.auth, ACTIVE_PROFILE_NAME)
+    : config.auth;
+const AUTH_HEADERS = buildAuthHeaders(ACTIVE_AUTH);
 const HAS_AUTH = Object.keys(AUTH_HEADERS).length > 0;
+const ALLOW_INSECURE_AUTH =
+    config.auth.allowInsecureTls === true ||
+    ACTIVE_AUTH.allowInsecureTls === true;
 
 // С учётными данными используем strict TLS, чтобы не отправлять cookie/token
 // по соединению с невалидным сертификатом. Lenient остаётся для обычного
 // сканирования хостов с самоподписанными сертификатами; явный opt-in —
-// auth.allowInsecureTls / --insecure-auth-tls.
+// auth.allowInsecureTls / --insecure-auth-tls или профильный allowInsecureTls.
 const AUTH_TLS_MODE =
-    HAS_AUTH && !config.auth.allowInsecureTls ? "strict" : "lenient";
+    HAS_AUTH && !ALLOW_INSECURE_AUTH ? "strict" : "lenient";
 
 // Scope: целевой домен с поддоменами + явно разрешённый хост стенда.
 const scopeAllow = [];
@@ -157,6 +188,15 @@ const scope = createScope({ domain: TARGET_DOMAIN, allow: scopeAllow });
 const httpClient = createHttpClient({
     scope,
     auth: AUTH_HEADERS,
+    authProfiles: Object.fromEntries(
+        AUTH_PROFILES.map((profile) => [
+            profile.name,
+            {
+                headers: profile.headers,
+                allowInsecureTls: profile.allowInsecureTls,
+            },
+        ])
+    ),
     userAgent: UA,
     timeoutMs: 8000,
     maxRedirects: 3,
@@ -164,7 +204,7 @@ const httpClient = createHttpClient({
     rate: 10,
     safeMode: true,
     tls: AUTH_TLS_MODE,
-    allowInsecureAuth: config.auth.allowInsecureTls === true,
+    allowInsecureAuth: ALLOW_INSECURE_AUTH,
 });
 
 let logStream = null;
@@ -245,13 +285,11 @@ async function collectHeaders(hostUrl) {
     }
 }
 
-async function checkSecurityHeaders(baseUrl) {
-    console.log(
-        `\n\x1b[34m--- ЭТАП 1: Анализ HTTP-заголовков безопасности ---\x1b[0m`
-    );
-
-    scanSummary.securityHeaders = [];
-
+/**
+ * URL для проверок: apex + до maxLiveHosts живых поддоменов.
+ * Один и тот же список используют проверка заголовков и сравнение ролей.
+ */
+function buildCheckUrls(baseUrl) {
     const urls = [baseUrl];
     const seenHosts = new Set([new URL(baseUrl).hostname]);
 
@@ -269,6 +307,18 @@ async function checkSecurityHeaders(baseUrl) {
         if (urls.length >= config.maxLiveHosts) break;
     }
 
+    return urls;
+}
+
+async function checkSecurityHeaders(baseUrl) {
+    console.log(
+        `\n\x1b[34m--- ЭТАП 1: Анализ HTTP-заголовков безопасности ---\x1b[0m`
+    );
+
+    scanSummary.securityHeaders = [];
+
+    const urls = buildCheckUrls(baseUrl);
+
     const results = await mapLimit(urls, config.httpConcurrency, collectHeaders);
     const reachable = results.filter(Boolean).length;
 
@@ -279,6 +329,72 @@ async function checkSecurityHeaders(baseUrl) {
         add(finding);
     }
     return reachable;
+}
+
+async function sampleAuthRole(url, profile) {
+    const tlsMode =
+        profile.allowInsecureTls || ALLOW_INSECURE_AUTH ? "lenient" : "strict";
+
+    try {
+        const response = await httpClient.get(url, {
+            profile: profile.name,
+            responseType: "text",
+            tls: tlsMode,
+        });
+        const body = typeof response.data === "string" ? response.data : "";
+
+        return {
+            profile: profile.name,
+            url,
+            status: response.status,
+            bodyLength: Buffer.byteLength(body, "utf-8"),
+            contentType: response.headers?.["content-type"] || "",
+            location: response.headers?.location || "",
+        };
+    } catch (err) {
+        logLine(`[auth] ${profile.name} ${url}: ${err.message}`);
+        return {
+            profile: profile.name,
+            url,
+            error: err.code || err.message,
+        };
+    }
+}
+
+async function checkAuthRoles(baseUrl) {
+    console.log(
+        `\n\x1b[34m--- ЭТАП 1.5: Сравнение auth-ролей ---\x1b[0m`
+    );
+
+    scanSummary.authRoles = AUTH_PROFILES.map((profile) => profile.name);
+    scanSummary.authRoleDiffs = [];
+
+    if (AUTH_PROFILES.length < 2) {
+        console.log(
+            "  \x1b[36m[*] Настроено меньше двух профилей — сравнение пропущено\x1b[0m"
+        );
+        return;
+    }
+
+    const urls = buildCheckUrls(baseUrl);
+    const samples = await mapLimit(urls, config.httpConcurrency, async (url) => {
+        const urlSamples = [];
+        for (const profile of AUTH_PROFILES) {
+            urlSamples.push(await sampleAuthRole(url, profile));
+        }
+        return urlSamples;
+    });
+
+    const diffs = compareRoleResponses(samples.flat());
+    scanSummary.authRoleDiffs = diffs;
+
+    for (const finding of buildAuthRoleFindings(diffs)) {
+        add(finding);
+    }
+
+    console.log(
+        `  \x1b[36m[*] Профили: ${scanSummary.authRoles.join(", ")}; URL с различиями: ${diffs.length}\x1b[0m`
+    );
 }
 
 async function checkAllTls(baseUrl) {
@@ -369,7 +485,7 @@ async function fuzzWebFiles(baseUrl) {
         String(config.ffuf.timeoutSeconds),
         "-mc",
         "200,204,301,302,401,403",
-        ...buildAuthHeaderArgs(config.auth),
+        ...buildAuthHeaderArgs(ACTIVE_AUTH),
         "-k",
         "-o",
         jsonResult,
@@ -638,6 +754,7 @@ async function main() {
     console.log(`\x1b[32m[START] Запуск веб-аудита для: ${baseUrl}\x1b[0m`);
 
     const reachable = await checkSecurityHeaders(baseUrl);
+    await checkAuthRoles(baseUrl);
     await checkAllTls(baseUrl);
     await fuzzWebFiles(baseUrl);
     await detectCMS(baseUrl);

@@ -16,9 +16,11 @@
     "fullPorts": false
   },
   "auth": {
+    "profile": "",
     "cookie": "",
     "headers": {},
-    "allowInsecureTls": false
+    "allowInsecureTls": false,
+    "profiles": {}
   },
   "ffuf": {
     "threads": 20,

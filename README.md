@@ -25,6 +25,7 @@
 ### 2. Глубокий веб-аудит (`web_scanner.js`)
 * **TLS-аудит**: Проверка сертификатов на apex и всех живых хостах (до 25): цепочка, срок действия, предупреждение об истечении менее чем за 30 дней, отдельный статус по каждому хосту в отчёте.
 * **Анализ HTTP-заголовков безопасности**: Проверка `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `CSP` и `Referrer-Policy` на apex-домене и живых поддоменах (до 25 хостов).
+* **Профили аутентификации и роли**: Отдельные cookie/заголовки/token для `guest`, `user`, `admin` (или своих ролей), активный профиль через `--auth-profile` и сравнение ответов между ролями с изоляцией учётных данных.
 * **Фаззинг веб-ресурсов**: Поиск скрытых каталогов и чувствительных файлов (`.env`, `.git`, `wp-config.php` и др.) с помощью `ffuf`, ограничением скорости и фильтрацией по кодам ответа.
 * **Детекция CMS и стека**: Эвристическое определение CMS (Next.js, WordPress, 1C-Bitrix) и веб-сервера.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
@@ -99,7 +100,7 @@ sudo apt update && sudo apt install -y nmap ffuf
 ```bash
 npm run check
 ```
-Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF и baseline. Интеграционный smoke поднимает локальный HTTP-стенд и прогоняет `web_scanner.js` целиком; ffuf при отсутствии пропускается.
+Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей и сравнение ролей. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается.
 
 ---
 
@@ -154,7 +155,13 @@ npm run check
   "httpConcurrency": 5,
   "timeoutsMinutes": { "subfinder": 10, "httpx": 15, "dnsx": 10, "nmap": 45, "ffuf": 15 },
   "nmap": { "enabled": true, "maxRate": 150, "hostTimeout": "300s", "fullPorts": false },
-  "auth": { "cookie": "", "headers": {}, "allowInsecureTls": false },
+  "auth": {
+    "profile": "",
+    "cookie": "",
+    "headers": {},
+    "allowInsecureTls": false,
+    "profiles": {}
+  },
   "ffuf": { "threads": 20, "rate": 50, "timeoutSeconds": 10, "wordlist": "wordlists/common.txt" },
   "js": { "maxScripts": 30, "maxBytes": 5242880 },
   "output": { "formats": ["html"], "baseline": "" }
@@ -173,6 +180,9 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --cookie "session=abc123; csrftoken=xyz"
 ./run.sh example.com --header "Authorization: Bearer <token>" --header "X-Env: staging"
 
+# Профили ролей (guest/user/admin) задаются в config.json, активный — флагом
+./run.sh example.com --auth-profile admin
+
 # Self-signed стенд: разрешить auth при lenient TLS (небезопасно)
 ./run.sh staging.example.com --cookie "session=abc" --insecure-auth-tls
 
@@ -180,13 +190,27 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --format html,json,sarif --baseline baseline.json
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--insecure-auth-tls`, `--format`, `--baseline`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
 `--baseline <path>` фильтрует известные находки в JSON/SARIF-экспорте и управляет кодом возврата: если файла нет, он создаётся из текущего прогона; если есть — новые `critical`/`high` дают код `1` (для CI), а известные находки не считаются регрессией. `summary.json` и HTML-отчёт всегда содержат полный список находок.
 
 Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTP-клиент использует strict TLS; для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`), а не CLI: аргументы командной строки видны в списке процессов.
+
+Профили ролей задаются в `auth.profiles`; у каждого профиля свои `cookie`, `headers` или `token` (сокращение для `Authorization: Bearer`). `--auth-profile <name>` выбирает профиль для основного скана, а при наличии двух и более профилей сканер сравнивает ответы по ролям и показывает различия в статусах как info-находки. Заголовки разных профилей не смешиваются, а учётные данные не попадают в `summary.json`, отчёт и экспорт.
+
+```json
+"auth": {
+  "profile": "user",
+  "profiles": {
+    "guest": {},
+    "user": { "cookie": "session=user" },
+    "admin": { "token": "admin-token" }
+  }
+}
+```
+
 
 ### Коды возврата
 
@@ -199,7 +223,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
 * Лимиты, таймауты и конкурентность настраиваются в `config.json`.
-* Поддерживаются cookie и дополнительные заголовки для аутентифицированных сканов; WAF не обходится.
+* Поддерживаются cookie, заголовки и профили ролей (`guest`, `user`, `admin`) для аутентифицированных сканов; WAF не обходится.
 * Результаты являются сигналами для ручной проверки, а не подтверждёнными уязвимостями.
 
 ### Проверка staging-стенда
@@ -245,7 +269,7 @@ scans/
 ├── lib/
 │   ├── tools.js        # Общие утилиты: запуск процессов, экранирование, DNS-хелперы
 │   ├── config.js       # Конфиг и CLI-флаги
-│   ├── auth.js         # Cookie/заголовки для аутентифицированных сканов
+│   ├── auth.js         # Auth-профили (cookie/header/token), роли и их сравнение
 │   ├── findings.js     # Классификация находок по заголовкам и ffuf
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами

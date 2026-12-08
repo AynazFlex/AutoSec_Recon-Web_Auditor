@@ -163,6 +163,16 @@ test(
             });
             assert.equal(summary.domain, "smoke.local");
             assert.ok(Array.isArray(summary.findings));
+
+            const summaryText = JSON.stringify(summary);
+            assert.ok(
+                !summaryText.includes("session=smoke"),
+                "cookie не должен попадать в summary"
+            );
+            assert.ok(
+                !summaryText.includes("Bearer smoke"),
+                "токен не должен попадать в summary"
+            );
             assert.equal(summary.tlsHosts.length, 1);
             assert.equal(summary.tlsHosts[0].url, `https://127.0.0.1:${port}`);
             assert.equal(summary.tlsHosts[0].valid, false);

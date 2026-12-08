@@ -422,3 +422,132 @@ test("клиент применяет timeout", async () => {
         await close(server);
     }
 });
+
+test("auth-профили изолированы и не смешиваются с default auth", async () => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+        seen.push({
+            cookie: req.headers.cookie ?? null,
+            authorization: req.headers.authorization ?? null,
+        });
+        res.end("ok");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            auth: { Cookie: "session=default" },
+            authProfiles: {
+                guest: {},
+                user: { headers: { Cookie: "session=user" } },
+                admin: {
+                    headers: {
+                        Cookie: "session=admin",
+                        Authorization: "Bearer admin",
+                    },
+                },
+            },
+            rate: 0,
+        });
+        const url = `http://127.0.0.1:${port}/`;
+
+        await client.get(url, { profile: "guest" });
+        await client.get(url, { profile: "user" });
+        await client.get(url, { profile: "admin" });
+
+        assert.deepEqual(seen, [
+            { cookie: null, authorization: null },
+            { cookie: "session=user", authorization: null },
+            { cookie: "session=admin", authorization: "Bearer admin" },
+        ]);
+    } finally {
+        await close(server);
+    }
+});
+
+test("неизвестный профиль отклоняется без запроса к серверу", async () => {
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+        hits += 1;
+        res.end("ok");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            authProfiles: { user: { Cookie: "session=user" } },
+            rate: 0,
+        });
+
+        await assert.rejects(
+            () =>
+                client.get(`http://127.0.0.1:${port}/`, {
+                    profile: "admin",
+                }),
+            (err) => err.code === "ERR_UNKNOWN_PROFILE"
+        );
+        assert.equal(hits, 0, "запрос не должен уходить на сервер");
+    } finally {
+        await close(server);
+    }
+});
+
+test("профиль может явно разрешить auth при lenient TLS", async () => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+        seen.push(req.headers.cookie ?? null);
+        res.end("ok");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            tls: "lenient",
+            authProfiles: {
+                strict: { headers: { Cookie: "strict=1" } },
+                insecure: {
+                    headers: { Cookie: "insecure=1" },
+                    allowInsecureTls: true,
+                },
+            },
+            rate: 0,
+        });
+        const url = `http://127.0.0.1:${port}/`;
+
+        await client.get(url, { profile: "strict" });
+        await client.get(url, { profile: "insecure" });
+
+        assert.deepEqual(seen, [null, "insecure=1"]);
+    } finally {
+        await close(server);
+    }
+});
+
+test("defaultProfile задаёт профиль для запросов без явного имени", async () => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+        seen.push(req.headers.cookie ?? null);
+        res.end("ok");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            auth: { Cookie: "session=default" },
+            authProfiles: {
+                user: { headers: { Cookie: "session=user" } },
+            },
+            defaultProfile: "user",
+            rate: 0,
+        });
+
+        await client.get(`http://127.0.0.1:${port}/`);
+        assert.deepEqual(seen, ["session=user"]);
+    } finally {
+        await close(server);
+    }
+});

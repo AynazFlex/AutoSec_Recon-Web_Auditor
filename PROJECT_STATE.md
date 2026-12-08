@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline) и F0.4 (`npm run check` + CI) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI) и D1.1 (auth-профили и роли) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **D1.1 — профили аутентификации и роли** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **D1.2a — краулер: ссылки и формы** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -41,7 +41,8 @@
 - Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
 - F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
 - Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
-- Тесты `node:test` (89 шт.), CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
+- Тесты `node:test` (105 шт.), включая интеграционный прогон auth-ролей; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -68,7 +69,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/scope.js` — createScope: allowlist доменов/IP и проверка URL.
 - `lib/http.js` — createHttpClient: scope, auth только по strict TLS, rate limit, timeout, лимит тела, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
-- `lib/auth.js` — нормализация cookie/headers, opt-in lenient TLS, аргументы ffuf.
+- `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
 - `lib/export/sarif.js` — SARIF 2.1.0 для CI.
@@ -83,11 +84,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **D1.1** — Профили аутентификации и роли.
-2. **D1.2a** — Краулер: ссылки и формы.
+1. **D1.2a** — Краулер: ссылки и формы.
+2. **D1.2b** — Краулер: JS/параметры.
 3. **D1.3** — API discovery.
 
 ## Журнал сессий
+
+### 2026-12-08 (D1.1)
+
+- Задача: D1.1 — профили аутентификации и роли.
+- Статус: done.
+- Изменено: `lib/auth.js` (профили, token→Bearer, изоляция заголовков, сравнение ролей и info-находки), `lib/http.js` (`authProfiles`, `profile` на запрос, профильный `allowInsecureTls`, `defaultProfile`), `lib/config.js` (`auth.profile`, `auth.profiles`, `--auth-profile`), `web_scanner.js` (активный профиль, этап 1.5 сравнения ролей, запросы без утечки токенов в summary), `config.json`, `README.md`, тесты, этот файл.
+- Проверки: `npm test` — 105/105; `node --check` — без ошибок.
+- Следующий шаг: **D1.2a — краулер: ссылки и формы**.
+- Блокеры: нет.
+- Примечание: при двух и более профилях сканер сравнивает ответы на apex и живые хосты; различие статусов даёт info-находку категории `auth`. Cookie/токены не попадают в `summary.json`, отчёт и экспорт.
 
 ### 2026-12-06 (аудит F0.1/F0.2)
 

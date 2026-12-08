@@ -111,6 +111,49 @@ test("auth из config.json нормализуется", () => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("auth.profiles и активный профиль загружаются из config.json", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-roles-"));
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+            auth: {
+                profile: "user",
+                profiles: {
+                    guest: {},
+                    user: { cookie: "session=user" },
+                    admin: { token: "admin-token" },
+                },
+            },
+        }),
+        "utf-8"
+    );
+
+    const config = loadConfig({ config: configPath });
+
+    assert.equal(config.auth.profile, "user");
+    assert.deepEqual(Object.keys(config.auth.profiles).sort(), [
+        "admin",
+        "guest",
+        "user",
+    ]);
+    assert.equal(config.auth.profiles.user.cookie, "session=user");
+    assert.deepEqual(config.auth.profiles.admin.headers, {
+        Authorization: "Bearer admin-token",
+    });
+
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("--auth-profile задаёт активный профиль", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        "auth-profile": "admin",
+    });
+
+    assert.equal(config.auth.profile, "admin");
+});
+
 test("minutesToMs переводит минуты в миллисекунды", () => {
     assert.equal(minutesToMs(2), 120000);
     assert.equal(minutesToMs(0), 60000);
