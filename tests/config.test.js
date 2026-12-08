@@ -191,6 +191,22 @@ test("неизвестные форматы игнорируются, пусто
     assert.equal(DEFAULT_CONFIG.output.formats[0], "html");
 });
 
+test("CLI настраивает краулер и может его отключить", () => {
+    const enabled = loadConfig({
+        ...missingConfig,
+        "crawl-depth": "3",
+        "crawl-pages": "10",
+    });
+
+    assert.equal(enabled.crawl.enabled, true);
+    assert.equal(enabled.crawl.maxDepth, 3);
+    assert.equal(enabled.crawl.maxPages, 10);
+
+    const disabled = loadConfig({ ...missingConfig, "no-crawl": true });
+    assert.equal(disabled.crawl.enabled, false);
+    assert.equal(DEFAULT_CONFIG.crawl.maxDepth, 2);
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));

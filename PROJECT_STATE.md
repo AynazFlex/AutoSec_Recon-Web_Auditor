@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI) и D1.1 (auth-профили и роли) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли) и D1.2a (краулер: ссылки и формы) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **D1.2a — краулер: ссылки и формы** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **D1.2b — краулер: JS/параметры** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -42,7 +42,8 @@
 - F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
 - Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
 - D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
-- Тесты `node:test` (105 шт.), включая интеграционный прогон auth-ролей; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- D1.2a (`lib/crawl.js`): same-origin краулер с `robots.txt` (группы User-agent, Allow/Disallow, wildcard/`$`), `sitemap.xml` (включая индекс), ограничением глубины/страниц/форм/ссылок; инвентарь страниц, ссылок, форм и query-параметров в `inventory.json` и `summary.crawl`; формы не отправляются, значения полей не сохраняются; пассивные находки `crawl` для пароля в GET-форме (medium) и HTTP-action со страницы HTTPS (high); флаги `--no-crawl`, `--crawl-depth`, `--crawl-pages`.
+- Тесты `node:test` (116 шт.), включая интеграционный прогон auth-ролей и краулера на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -69,6 +70,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/scope.js` — createScope: allowlist доменов/IP и проверка URL.
 - `lib/http.js` — createHttpClient: scope, auth только по strict TLS, rate limit, timeout, лимит тела, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
+- `lib/crawl.js` — crawlSite, extractLinks/extractForms, robots/sitemap, buildCrawlFindings.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
@@ -84,11 +86,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **D1.2a** — Краулер: ссылки и формы.
-2. **D1.2b** — Краулер: JS/параметры.
-3. **D1.3** — API discovery.
+1. **D1.2b** — Краулер: JS/параметры.
+2. **D1.3** — API discovery.
+3. **D1.4** — инвентарь технологий и зависимостей.
 
 ## Журнал сессий
+
+### 2026-12-08 (D1.2a)
+
+- Задача: D1.2a — краулер: ссылки и формы.
+- Статус: done.
+- Изменено: `lib/crawl.js` (новый: same-origin обход, robots/sitemap, ссылки/формы/параметры, пассивные находки), `lib/config.js` (`crawl`, `--no-crawl`, `--crawl-depth`, `--crawl-pages`), `web_scanner.js` (этап 5, `inventory.json`, категория `crawl`), `lib/report.js` (секция краулера), `config.json`, `README.md`, `tests/crawl.test.js` (новый), `tests/config.test.js`, `tests/report.test.js`, `tests/smoke.test.js`, этот файл.
+- Проверки: `npm test` — 116/116; `node --check` — без ошибок.
+- Следующий шаг: **D1.2b — краулер: JS/параметры**.
+- Блокеры: нет.
+- Примечание: краулер ходит только по origin цели, соблюдает robots.txt и не отправляет формы; значения полей и cookie/token в инвентарь не попадают. `inventory.json` — основа для D1.2b и D1.5.
 
 ### 2026-12-08 (D1.1)
 

@@ -32,6 +32,15 @@
     "maxScripts": 30,
     "maxBytes": 5242880
   },
+  "crawl": {
+    "enabled": true,
+    "maxDepth": 2,
+    "maxPages": 50,
+    "maxForms": 100,
+    "maxLinks": 1000,
+    "maxSitemapUrls": 200,
+    "respectRobots": true
+  },
   "output": {
     "formats": ["html"],
     "baseline": ""

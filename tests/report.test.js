@@ -61,6 +61,24 @@ function maliciousSummary() {
             },
         ],
         jsSecrets: [{ script: XSS, type: XSS, matches: [XSS] }],
+        crawl: {
+            stats: {
+                pagesFetched: 1,
+                linksFound: 1,
+                formsFound: 1,
+                parametersFound: 1,
+            },
+            robots: { fetched: true, status: 200, disallow: [XSS] },
+            forms: [
+                {
+                    page: XSS,
+                    action: XSS,
+                    method: XSS,
+                    parameters: [{ name: XSS, type: XSS }],
+                },
+            ],
+            parameters: [{ url: XSS, names: [XSS] }],
+        },
         diff: {
             previousRun: XSS,
             counts: { added: 1, fixed: 0, persisting: 0 },
@@ -111,6 +129,14 @@ test("renderReport показывает динамику с предыдущим
     assert.ok(html.includes("Динамика с прошлого прогона"));
     assert.ok(html.includes("Новые"));
     assert.ok(html.includes("Исчезли / исправлены"));
+});
+
+test("renderReport показывает инвентарь краулера", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("Краулер: страницы, формы и параметры"));
+    assert.ok(html.includes("Query-параметры"));
+    assert.ok(!html.includes("Формы не обнаружены"));
 });
 
 test("renderReport корректно работает с пустым summary", () => {

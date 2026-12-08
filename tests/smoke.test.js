@@ -105,9 +105,60 @@ test(
 
             if (req.url === "/") {
                 res.writeHead(200, { "Content-Type": "text/html" });
-                res.end("<html><body>smoke</body></html>");
+                res.end(
+                    "<html><head><title>smoke</title></head><body>smoke" +
+                        '<a href="/about">About</a>' +
+                        '<form action="/login" method="post">' +
+                        '<input name="user"><input type="password" name="pass"></form>' +
+                        "</body></html>"
+                );
                 return;
             }
+
+            if (req.url === "/about") {
+                res.writeHead(200, { "Content-Type": "text/html" });
+                res.end(
+                    '<html><head><title>About</title></head><body>' +
+                        '<a href="/login?ref=about">Login</a></body></html>'
+                );
+                return;
+            }
+
+            if (req.url.startsWith("/login")) {
+                res.writeHead(200, { "Content-Type": "text/html" });
+                res.end(
+                    '<html><head><title>Login</title></head><body>' +
+                        '<form action="/login" method="get">' +
+                        '<input name="user"><input type="password" name="pass"></form>' +
+                        "</body></html>"
+                );
+                return;
+            }
+
+            if (req.url === "/robots.txt") {
+                res.writeHead(200, { "Content-Type": "text/plain" });
+                res.end(
+                    `User-agent: *\nDisallow: /admin\nSitemap: http://${req.headers.host}/sitemap.xml\n`
+                );
+                return;
+            }
+
+            if (req.url === "/sitemap.xml") {
+                res.writeHead(200, { "Content-Type": "application/xml" });
+                res.end(
+                    `<urlset><url><loc>http://${req.headers.host}/from-sitemap</loc></url></urlset>`
+                );
+                return;
+            }
+
+            if (req.url === "/from-sitemap") {
+                res.writeHead(200, { "Content-Type": "text/html" });
+                res.end(
+                    "<html><head><title>From sitemap</title></head></html>"
+                );
+                return;
+            }
+
             res.writeHead(404, { "Content-Type": "text/plain" });
             res.end("not found");
         });
@@ -196,6 +247,35 @@ test(
                 fs.existsSync(path.join(scanRoot, runDir, "diff.json"))
             );
 
+            assert.ok(summary.crawl, "краулер должен сохранить инвентарь");
+            assert.ok(
+                summary.crawl.stats.pagesFetched >= 4,
+                `ожидались страницы краулера, получено ${summary.crawl.stats.pagesFetched}`
+            );
+            assert.ok(summary.crawl.forms.length >= 1);
+            assert.ok(summary.crawl.robots.disallow.includes("/admin"));
+            assert.ok(
+                summary.findings.some(
+                    (finding) => finding.category === "crawl"
+                ),
+                "GET-форма с паролем должна дать находку краулера"
+            );
+            const inventoryPath = path.join(
+                scanRoot,
+                runDir,
+                "inventory.json"
+            );
+            assert.ok(fs.existsSync(inventoryPath));
+            const inventory = JSON.parse(
+                fs.readFileSync(inventoryPath, "utf-8")
+            );
+            assert.equal(inventory.schemaVersion, "1.0");
+            assert.equal(inventory.origin, baseUrl);
+            assert.ok(
+                !JSON.stringify(inventory).includes("session=smoke"),
+                "cookie не должен попадать в инвентарь краулера"
+            );
+
             const jsonPath = path.join(scanRoot, runDir, "findings.json");
             const sarifPath = path.join(scanRoot, runDir, "findings.sarif");
             assert.ok(fs.existsSync(jsonPath));
@@ -228,6 +308,7 @@ test(
             const report = fs.readFileSync(reportPath, "utf-8");
             assert.ok(report.includes("TLS по хостам"));
             assert.ok(report.includes("Динамика с прошлого прогона"));
+            assert.ok(report.includes("Краулер: страницы, формы и параметры"));
             assert.ok(report.includes("smoke.local"));
             assert.ok(!report.includes("cdn.tailwindcss.com"));
             assert.ok(!/<script\s+src=/i.test(report));

@@ -28,6 +28,7 @@
 * **Профили аутентификации и роли**: Отдельные cookie/заголовки/token для `guest`, `user`, `admin` (или своих ролей), активный профиль через `--auth-profile` и сравнение ответов между ролями с изоляцией учётных данных.
 * **Фаззинг веб-ресурсов**: Поиск скрытых каталогов и чувствительных файлов (`.env`, `.git`, `wp-config.php` и др.) с помощью `ffuf`, ограничением скорости и фильтрацией по кодам ответа.
 * **Детекция CMS и стека**: Эвристическое определение CMS (Next.js, WordPress, 1C-Bitrix) и веб-сервера.
+* **Краулер ссылок и форм**: Same-origin обход с учётом `robots.txt` и `sitemap.xml`, ограничение глубины и числа страниц, инвентарь ссылок, форм и query-параметров (`inventory.json`). Формы не отправляются; пароль в GET-форме и HTTP-action помечаются находками.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -58,7 +59,8 @@
                           ▼
             ┌───────────────────────────┐
             │      web_scanner.js       │
-            │  (Headers, FFUF, JS-OSINT)│
+            │ (Headers, FFUF, Crawler,   │
+            │        JS-OSINT)           │
             └─────────────┬─────────────┘
                           │  генерация report.html
                           ▼
@@ -100,7 +102,7 @@ sudo apt update && sudo apt install -y nmap ffuf
 ```bash
 npm run check
 ```
-Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей и сравнение ролей. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается.
+Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей, сравнение ролей, краулер ссылок/форм и robots. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается.
 
 ---
 
@@ -164,6 +166,15 @@ npm run check
   },
   "ffuf": { "threads": 20, "rate": 50, "timeoutSeconds": 10, "wordlist": "wordlists/common.txt" },
   "js": { "maxScripts": 30, "maxBytes": 5242880 },
+  "crawl": {
+    "enabled": true,
+    "maxDepth": 2,
+    "maxPages": 50,
+    "maxForms": 100,
+    "maxLinks": 1000,
+    "maxSitemapUrls": 200,
+    "respectRobots": true
+  },
   "output": { "formats": ["html"], "baseline": "" }
 }
 ```
@@ -188,9 +199,13 @@ node scanner.js example.com --config ./configs/aggressive.json
 
 # Машиночитаемые отчёты для CI и baseline известных находок
 ./run.sh example.com --format html,json,sarif --baseline baseline.json
+
+# Краулер: ограничить глубину/число страниц или отключить
+./run.sh example.com --crawl-depth 1 --crawl-pages 20
+./run.sh example.com --no-crawl
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
@@ -219,7 +234,8 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 
 ### Ограничения
 
-* CMS, JS-OSINT и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
+* CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
+* Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки.
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
 * Лимиты, таймауты и конкурентность настраиваются в `config.json`.
@@ -252,6 +268,7 @@ scans/
         ├── scan_example_com_nmap_report.xml# XML-отчет Nmap
         ├── scan_example_com_metasploit.rc  # Готовый скрипт для Metasploit
         ├── ffuf_out.json                 # Результаты веб-фаззинга
+        ├── inventory.json                # Инвентарь краулера: страницы, ссылки, формы, параметры
         ├── diff.json                     # Новые/исчезнувшие/сохранившиеся находки
         ├── findings.json                 # Стабильный JSON-экспорт (--format json)
         ├── findings.sarif                # SARIF 2.1.0 для CI (--format sarif)
@@ -271,6 +288,7 @@ scans/
 │   ├── config.js       # Конфиг и CLI-флаги
 │   ├── auth.js         # Auth-профили (cookie/header/token), роли и их сравнение
 │   ├── findings.js     # Классификация находок по заголовкам и ffuf
+│   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, параметры
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
 │   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI

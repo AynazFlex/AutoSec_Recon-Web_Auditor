@@ -27,6 +27,7 @@ import {
 } from "./lib/auth.js";
 import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
+import { crawlSite, buildCrawlFindings } from "./lib/crawl.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
 import {
@@ -104,6 +105,7 @@ let scanSummary = {
     tlsHosts: [],
     authRoles: [],
     authRoleDiffs: [],
+    crawl: null,
     findings: [],
     diff: null,
 };
@@ -127,7 +129,7 @@ if (!Array.isArray(scanSummary.findings)) scanSummary.findings = [];
 if (!Array.isArray(scanSummary.liveHosts)) scanSummary.liveHosts = [];
 
 // Повторный запуск веб-аудита не должен дублировать его собственные находки.
-const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth"]);
+const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl"]);
 scanSummary.findings = scanSummary.findings.filter(
     (finding) => !WEB_CATEGORIES.has(finding.category)
 );
@@ -538,6 +540,70 @@ async function fetchText(url) {
         : String(response.data ?? "");
 }
 
+async function crawlSiteContent(baseUrl) {
+    console.log(
+        `\n\x1b[34m--- ЭТАП 5: Краулер ссылок и форм ---\x1b[0m`
+    );
+
+    scanSummary.crawl = null;
+
+    if (!config.crawl.enabled) {
+        console.log("  \x1b[36m[*] Краулер отключён (crawl.enabled=false)\x1b[0m");
+        return;
+    }
+
+    try {
+        const inventory = await crawlSite({
+            startUrl: baseUrl,
+            fetchPage: fetchCrawlPage,
+            maxDepth: config.crawl.maxDepth,
+            maxPages: config.crawl.maxPages,
+            maxForms: config.crawl.maxForms,
+            maxLinks: config.crawl.maxLinks,
+            maxSitemapUrls: config.crawl.maxSitemapUrls,
+            respectRobots: config.crawl.respectRobots,
+            userAgent: UA,
+        });
+
+        scanSummary.crawl = inventory;
+
+        fs.writeFileSync(
+            path.join(RUN_DIR, "inventory.json"),
+            JSON.stringify(inventory, null, 2),
+            "utf-8"
+        );
+
+        for (const finding of buildCrawlFindings(inventory)) {
+            add(finding);
+        }
+
+        console.log(
+            `  \x1b[36m[*] Страниц: ${inventory.stats.pagesFetched}, ссылок: ${inventory.stats.linksFound}, форм: ${inventory.stats.formsFound}, параметров: ${inventory.stats.parametersFound}\x1b[0m`
+        );
+    } catch (err) {
+        logLine(`[crawl] ${err.message}`);
+        console.warn(
+            `\x1b[33m[!] Краулер завершился с ошибкой: ${err.message}\x1b[0m`
+        );
+    }
+}
+
+async function fetchCrawlPage(url) {
+    const response = await httpClient.get(url, {
+        responseType: "text",
+        maxBodyBytes: config.js.maxBytes,
+    });
+
+    return {
+        status: response.status,
+        contentType: response.headers?.["content-type"] || "",
+        body:
+            typeof response.data === "string"
+                ? response.data
+                : String(response.data ?? ""),
+    };
+}
+
 async function detectCMS(baseUrl) {
     console.log(
         `\n\x1b[34m--- ЭТАП 4: Определение CMS и веб-технологий ---\x1b[0m`
@@ -641,7 +707,7 @@ function scanJsContent(scriptUrl, content, seenMatches) {
 
 async function extractAndScanJs(baseUrl) {
     console.log(
-        `\n\x1b[34m--- ЭТАП 5: Автоматический JS-OSINT ---\x1b[0m`
+        `\n\x1b[34m--- ЭТАП 6: Автоматический JS-OSINT ---\x1b[0m`
     );
 
     scanSummary.jsSecrets = [];
@@ -758,6 +824,7 @@ async function main() {
     await checkAllTls(baseUrl);
     await fuzzWebFiles(baseUrl);
     await detectCMS(baseUrl);
+    await crawlSiteContent(baseUrl);
     await extractAndScanJs(baseUrl);
 
     scanSummary.diff = compareWithPreviousRun();
