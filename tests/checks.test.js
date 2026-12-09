@@ -338,10 +338,12 @@ test("runChecks изолирует таймаут проверки", async () =>
 
 test("встроенная проверка security.txt работает через реестр", async () => {
     const registry = createDefaultCheckRegistry();
-    assert.deepEqual(
-        registry.list().map((check) => check.id),
-        ["http.security-txt"]
-    );
+    assert.ok(registry.has("http.security-txt"));
+    assert.ok(registry.has("headers.csp"));
+    assert.ok(registry.has("cors.policy"));
+    assert.ok(registry.has("cookies.flags"));
+    assert.ok(registry.has("redirects.open"));
+    assert.ok(registry.has("csrf.tokens"));
 
     const found = await runChecks({
         registry,
@@ -351,6 +353,7 @@ test("встроенная проверка security.txt работает чер
             data: "Contact: mailto:security@checks.test\nExpires: 2027-01-01T00:00:00Z",
         })),
         baseUrl: BASE,
+        selected: ["http.security-txt"],
         rate: 0,
     });
     assert.equal(found.stats.findings, 1);
@@ -363,6 +366,7 @@ test("встроенная проверка security.txt работает чер
         registry,
         httpClient: fakeClient(() => ({ status: 404, headers: {}, data: "" })),
         baseUrl: BASE,
+        selected: ["http.security-txt"],
         rate: 0,
     });
     assert.equal(missing.stats.findings, 0);

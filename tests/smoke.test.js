@@ -132,11 +132,17 @@ test(
             }
 
             if (req.url === "/") {
-                res.writeHead(200, {
+                const headers = {
                     "Content-Type": "text/html",
                     Server: "nginx/1.25.3",
                     "X-Powered-By": "PHP/8.2.1",
-                });
+                    "Set-Cookie": "sid=cookie-secret; Path=/",
+                };
+                if (req.headers.origin) {
+                    headers["Access-Control-Allow-Origin"] = req.headers.origin;
+                    headers["Access-Control-Allow-Credentials"] = "true";
+                }
+                res.writeHead(200, headers);
                 res.end(
                     "<html><head><title>smoke</title>" +
                         '<meta name="generator" content="WordPress 6.4.2">' +
@@ -153,7 +159,36 @@ test(
                 res.writeHead(200, { "Content-Type": "text/html" });
                 res.end(
                     '<html><head><title>About</title></head><body>' +
-                        '<a href="/login?ref=about">Login</a></body></html>'
+                        '<a href="/login?ref=about">Login</a>' +
+                        '<a href="/redirect?next=/home">Continue</a>' +
+                        '<form action="/settings/profile" method="post">' +
+                        '<input name="email" type="email"></form>' +
+                        "</body></html>"
+                );
+                return;
+            }
+
+            if (req.url.startsWith("/redirect")) {
+                const next = new URL(
+                    req.url,
+                    `http://${req.headers.host}`
+                ).searchParams.get("next");
+                if (next && /^(?:https?:)?\/\//i.test(next)) {
+                    res.writeHead(302, { Location: next });
+                    res.end();
+                    return;
+                }
+                res.writeHead(200, { "Content-Type": "text/html" });
+                res.end(
+                    "<html><head><title>Redirect</title></head></html>"
+                );
+                return;
+            }
+
+            if (req.url.startsWith("/settings/profile")) {
+                res.writeHead(200, { "Content-Type": "text/html" });
+                res.end(
+                    "<html><head><title>Profile</title></head></html>"
                 );
                 return;
             }
@@ -517,6 +552,62 @@ test(
                 fs.readFileSync(checksPath, "utf-8")
             );
             assert.equal(checksFile.schemaVersion, "1.0");
+
+            // C2.2: пассивные клиентские проверки на стенде.
+            const checkFindingIds = summary.findings
+                .filter((finding) => finding.category === "checks")
+                .map((finding) => finding.id);
+            for (const id of [
+                "checks.csp.missing",
+                "checks.clickjacking.missing",
+                "checks.cors.reflected-credentials",
+            ]) {
+                assert.ok(
+                    checkFindingIds.includes(id),
+                    `ожидалась находка ${id}`
+                );
+            }
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.cookies.")
+                ),
+                "cookie без флагов должен дать находку"
+            );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.open-redirect.")
+                ),
+                "open redirect на стенде должен быть найден"
+            );
+            assert.ok(
+                checkFindingIds.some((id) => id.startsWith("checks.csrf.")),
+                "POST-форма без CSRF-токена должна дать находку"
+            );
+            for (const id of [
+                "headers.csp",
+                "headers.hsts",
+                "headers.clickjacking",
+                "cors.policy",
+                "cookies.flags",
+                "redirects.open",
+                "csrf.tokens",
+            ]) {
+                assert.ok(
+                    summary.checks.results.some(
+                        (result) =>
+                            result.id === id && result.status === "completed"
+                    ),
+                    `проверка ${id} должна выполниться`
+                );
+            }
+            assert.ok(
+                !JSON.stringify(summary).includes("cookie-secret"),
+                "значение Set-Cookie не должно попадать в summary"
+            );
+            assert.ok(
+                !JSON.stringify(checksFile).includes("cookie-secret"),
+                "значение Set-Cookie не должно попадать в evidence"
+            );
 
             const jsonPath = path.join(scanRoot, runDir, "findings.json");
             const sarifPath = path.join(scanRoot, runDir, "findings.sarif");

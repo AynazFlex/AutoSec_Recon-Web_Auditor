@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря) и C2.1 (фреймворк проверок) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок) и C2.2 (пассивные клиентские проверки) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.2 — пассивные клиентские проверки** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **C2.3 — инъекции (safe mode)** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -48,7 +48,8 @@
 - D1.4 (`lib/inventory.js`): компоненты и версии из `Server`/`X-Powered-By`/`X-Generator`/cookie/meta generator/HTML (nginx, Apache, Node.js, PHP, WordPress, Next.js, Angular и др.); `__NEXT_DATA__` без runtimeConfig/props; JS-чанки из script/preload/краулера и Next.js/asset/PWA-манифестов; офлайн-кэш OSV/CVE с точным сопоставлением версий и псевдонимов пакетов (без выдуманных CVE); опциональный `npm audit` локального проекта (`--project`); `summary.tech` + `tech.json`; находки `inventory`; флаги `--no-inventory`, `--project`, `--advisories`, `--no-npm-audit`, конфиг `inventory`.
 - D1.5 (`lib/inventory.js`, `web_scanner.js`): единый `inventory.json` (`buildUnifiedInventory`) с URL-индексом (`urls`), параметрами, формами, ссылками, страницами, скриптами, JS-endpoint'ами, секцией `api` (OpenAPI/GraphQL/endpoint'ы) и `technologies` (компоненты/чанки/манифесты/advisories/npm); JSON Schema `INVENTORY_SCHEMA` и структурный `validateInventory`; запись после всех этапов discovery, старые ключи краулера сохранены для совместимости.
 - C2.1 (`lib/checks/index.js`, `web_scanner.js`, `lib/config.js`): реестр проверок (`createCheckRegistry`), runner (`runChecks`) с выбором `--check`, `--dry-run`, `--active`, evidence capture с редактированием `Authorization`/`Cookie`/`Set-Cookie` и обрезкой тела, лимит `maxRequestsPerCheck`, общий rate limit и таймаут на проверку; встроенная пассивная проверка `http.security-txt`; `summary.checks` + `checks.json`; категория `checks`; конфиг `checks` и флаги `--check`, `--dry-run`, `--active`.
-- Тесты `node:test` (155 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json` и фреймворка проверок на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.2 (`lib/checks/headers.js`, `cors.js`, `cookies.js`, `redirects.js`, `csrf.js`, `helpers.js`): пассивные клиентские проверки — CSP (unsafe-inline/unsafe-eval/wildcard, object-src, base-uri), HSTS (max-age, includeSubDomains), clickjacking (XFO/CSP frame-ancestors), CORS (отражение Origin, credentials, wildcard, null), cookie-флаги (Secure/HttpOnly/SameSite/`__Host-`/`__Secure-`), open redirect по redirect-параметрам из инвентаря с проверкой `Location` без перехода, CSRF-токены в state-changing формах (без отправки форм); `http.followRedirects:false` для безопасного чтения редиректа; значения cookie не попадают в находки/evidence.
+- Тесты `node:test` (164 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок и пассивных клиентских проверок на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -79,6 +80,12 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/api.js` — discoverApi, parseOpenApiSpec, buildApiCandidates, buildApiFindings (OpenAPI/GraphQL/endpoint'ы).
 - `lib/inventory.js` — detectTechnologies, extractNextData/extractChunkPaths, matchAdvisories, parseNpmAuditOutput, buildInventory/buildInventoryFindings; buildUnifiedInventory/validateInventory и INVENTORY_SCHEMA (единый inventory.json).
 - `lib/checks/index.js` — createCheckRegistry, runChecks, evidence capture, лимиты и встроенная проверка `http.security-txt`.
+- `lib/checks/headers.js` — проверки CSP, HSTS и clickjacking.
+- `lib/checks/cors.js` — CORS-политика (Origin, credentials, wildcard).
+- `lib/checks/cookies.js` — cookie-флаги Secure/HttpOnly/SameSite и префиксы.
+- `lib/checks/redirects.js` — open redirect по параметрам инвентаря.
+- `lib/checks/csrf.js` — эвристика CSRF-токенов в формах.
+- `lib/checks/helpers.js` — разбор заголовков/cookie/CSP и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
@@ -94,11 +101,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.2** — пассивные клиентские проверки.
-2. **C2.3** — инъекции (safe mode).
-3. **C2.4** — контроль доступа.
+1. **C2.3** — инъекции (safe mode).
+2. **C2.4** — контроль доступа.
+3. **C2.5** — аутентификация и сессии.
 
 ## Журнал сессий
+
+### 2026-12-09 (C2.2)
+
+- Задача: C2.2 — пассивные клиентские проверки.
+- Статус: done.
+- Изменено: `lib/checks/headers.js` (CSP/HSTS/clickjacking), `lib/checks/cors.js` (CORS), `lib/checks/cookies.js` (cookie flags), `lib/checks/redirects.js` (open redirect), `lib/checks/csrf.js` (CSRF-токены), `lib/checks/helpers.js` (общие помощники), `lib/checks/index.js` (регистрация проверок в реестре по умолчанию), `lib/http.js` (`followRedirects:false`), `tests/checks-passive.test.js` (новый), `tests/checks.test.js`, `tests/http.test.js`, `tests/smoke.test.js`, `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 164/164; `node --check` — без ошибок.
+- Следующий шаг: **C2.3 — инъекции (safe mode)**.
+- Блокеры: нет.
+- Примечание: все новые проверки пассивные (`active:false`). CSP/HSTS/clickjacking частично пересекаются со старым этапом `headers` — новые проверки дают более точную диагностику (слабые директивы, frame-ancestors), старые находки сохранены для совместимости. Open redirect подставляет `https://outside.invalid/`/`//outside.invalid/` в redirect-параметры из inventory и читает только `Location` (без перехода); CSRF-проверка работает по формам inventory, не отправляет их и пропускает логин-формы с паролем. Значения cookie/секретные заголовки в находки и evidence не попадают.
 
 ### 2026-12-09 (C2.1)
 

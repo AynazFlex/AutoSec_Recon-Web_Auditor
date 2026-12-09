@@ -248,6 +248,40 @@ test("клиент останавливается на лимите редире
     }
 });
 
+test("followRedirects:false возвращает редирект без перехода", async () => {
+    const hits = [];
+    const server = http.createServer((req, res) => {
+        hits.push(req.url);
+        if (req.url === "/start") {
+            res.writeHead(302, {
+                Location: "https://outside.invalid/",
+            });
+            res.end();
+            return;
+        }
+        res.end("should not happen");
+    });
+    const port = await listen(server, "127.0.0.1");
+
+    try {
+        const client = createHttpClient({
+            scope: loopbackScope(),
+            rate: 0,
+        });
+
+        const response = await client.get(
+            `http://127.0.0.1:${port}/start`,
+            { followRedirects: false }
+        );
+
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.location, "https://outside.invalid/");
+        assert.deepEqual(hits, ["/start"], "внешний редирект не выполняется");
+    } finally {
+        await close(server);
+    }
+});
+
 test("safe mode запрещает небезопасные методы", async () => {
     let received = null;
     const server = http.createServer((req, res) => {
