@@ -29,6 +29,7 @@ import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { crawlSite, buildCrawlFindings, extractScripts, extractJsEndpoints } from "./lib/crawl.js";
 import { discoverApi, buildApiFindings } from "./lib/api.js";
+import { buildInventory, buildInventoryFindings } from "./lib/inventory.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
 import {
@@ -109,6 +110,7 @@ let scanSummary = {
     authRoleDiffs: [],
     crawl: null,
     api: null,
+    tech: null,
     findings: [],
     diff: null,
 };
@@ -132,7 +134,7 @@ if (!Array.isArray(scanSummary.findings)) scanSummary.findings = [];
 if (!Array.isArray(scanSummary.liveHosts)) scanSummary.liveHosts = [];
 
 // Повторный запуск веб-аудита не должен дублировать его собственные находки.
-const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl", "api"]);
+const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl", "api", "inventory"]);
 scanSummary.findings = scanSummary.findings.filter(
     (finding) => !WEB_CATEGORIES.has(finding.category)
 );
@@ -641,6 +643,26 @@ async function fetchApiPage(url, options = {}) {
     };
 }
 
+async function fetchInventoryPage(url, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
+    const maxBodyBytes = Number(options.maxBodyBytes) || 2 * 1024 * 1024;
+    const response = await httpClient.request(url, {
+        method,
+        responseType: "text",
+        maxBodyBytes,
+    });
+
+    return {
+        status: response.status,
+        contentType: response.headers?.["content-type"] || "",
+        headers: response.headers || {},
+        body:
+            typeof response.data === "string"
+                ? response.data
+                : String(response.data ?? ""),
+    };
+}
+
 async function detectCMS(baseUrl) {
     console.log(
         `\n\x1b[34m--- ЭТАП 4: Определение CMS и веб-технологий ---\x1b[0m`
@@ -918,6 +940,68 @@ async function discoverApiContent(baseUrl) {
     }
 }
 
+async function collectTechInventory(baseUrl) {
+    console.log(
+        `\n\x1b[34m--- ЭТАП 8: Инвентарь технологий и зависимостей ---\x1b[0m`
+    );
+
+    scanSummary.tech = null;
+
+    if (!config.inventory.enabled) {
+        console.log(
+            "  \x1b[36m[*] Инвентарь технологий отключён (inventory.enabled=false)\x1b[0m"
+        );
+        return;
+    }
+
+    try {
+        const advisoriesPath = config.inventory.advisoriesPath
+            ? path.resolve(config.inventory.advisoriesPath)
+            : "";
+        const localProject = config.inventory.localProject
+            ? path.resolve(config.inventory.localProject)
+            : "";
+
+        const inventory = await buildInventory({
+            baseUrl,
+            fetchPage: fetchInventoryPage,
+            crawl: scanSummary.crawl,
+            advisoriesPath,
+            localProject,
+            npmAudit: config.inventory.npmAudit,
+            npmAuditTimeoutMs: config.inventory.npmAuditTimeoutMs,
+            manifests: config.inventory.manifests,
+            maxManifests: config.inventory.maxManifests,
+            maxChunks: config.inventory.maxChunks,
+        });
+
+        scanSummary.tech = inventory;
+
+        fs.writeFileSync(
+            path.join(RUN_DIR, "tech.json"),
+            JSON.stringify(inventory, null, 2),
+            "utf-8"
+        );
+
+        for (const finding of buildInventoryFindings(inventory)) {
+            add(finding);
+        }
+
+        console.log(
+            `  \x1b[36m[*] Компонентов: ${inventory.stats.components} ` +
+                `(с версией: ${inventory.stats.versionedComponents}), ` +
+                `чанков: ${inventory.stats.chunks}, ` +
+                `advisories: ${inventory.stats.advisories}, ` +
+                `npm-уязвимостей: ${inventory.stats.npmVulnerabilities}\x1b[0m`
+        );
+    } catch (err) {
+        logLine(`[inventory] ${err.message}`);
+        console.warn(
+            `\x1b[33m[!] Инвентарь технологий завершился с ошибкой: ${err.message}\x1b[0m`
+        );
+    }
+}
+
 function compareWithPreviousRun() {
     const previousDir = findPreviousRunDir(RUN_DIR);
     if (!previousDir) return null;
@@ -968,6 +1052,7 @@ async function main() {
     await crawlSiteContent(baseUrl);
     await extractAndScanJs(baseUrl);
     await discoverApiContent(baseUrl);
+    await collectTechInventory(baseUrl);
 
     scanSummary.diff = compareWithPreviousRun();
     if (scanSummary.diff) {

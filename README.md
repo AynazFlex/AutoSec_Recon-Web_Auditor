@@ -31,6 +31,7 @@
 * **Краулер ссылок и форм**: Same-origin обход с учётом `robots.txt` и `sitemap.xml`, ограничение глубины и числа страниц, инвентарь страниц, ссылок, форм, внешних JS и query-параметров (`inventory.json`). Формы не отправляются; пароль в GET-форме и HTTP-action помечаются находками.
 * **JS endpoints**: Извлечение same-origin API-путей и параметров из `fetch`/`axios`/jQuery/XHR, URL-свойств и шаблонов (`:id`, `${id}`) во всех crawled-скриптах и inline-блоках; дедупликация и вывод в отчёте.
 * **API discovery**: Поиск OpenAPI/Swagger-схем, GraphQL introspection (read-only GET), проверка типовых API-путей и endpoint'ов из JS/краулера через `OPTIONS`/`GET`; сохранение схемы, методов и параметров в `api.json`.
+* **Инвентарь технологий**: Версии nginx/Apache/Node.js/PHP/WordPress/Next.js и других компонентов из заголовков, cookie и HTML; JS-чанки, Next.js build data и манифесты; офлайн-кэш CVE/OSV с точным сопоставлением версий и `npm audit` для локального проекта (`tech.json`).
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -186,6 +187,16 @@ npm run check
     "introspectGraphql": true,
     "respectRobots": true
   },
+  "inventory": {
+    "enabled": true,
+    "advisoriesPath": "",
+    "localProject": "",
+    "npmAudit": true,
+    "npmAuditTimeoutMs": 60000,
+    "manifests": true,
+    "maxManifests": 5,
+    "maxChunks": 200
+  },
   "output": { "formats": ["html"], "baseline": "" }
 }
 ```
@@ -218,9 +229,15 @@ node scanner.js example.com --config ./configs/aggressive.json
 # API discovery: ограничить кандидатов или отключить
 ./run.sh example.com --api-candidates 20
 ./run.sh example.com --no-api
+
+# Инвентарь технологий: офлайн-кэш CVE/OSV и npm audit локального проекта
+./run.sh example.com --advisories ./data/osv-cache.json
+./run.sh example.com --project ../target-app
+./run.sh example.com --project ../target-app --no-npm-audit
+./run.sh example.com --no-inventory
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
@@ -252,6 +269,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 * CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
 * Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки. JS-endpoint'ы извлекаются из уже загруженных скриптов и не вызываются.
 * API discovery пассивен: использует только `GET`/`HEAD`/`OPTIONS`, GraphQL introspection — read-only GET-запрос; найденные endpoint'ы не атакуются и значения параметров не подставляются.
+* Инвентарь технологий не выдумывает CVE: находки появляются только при точном совпадении имени и версии/диапазона с офлайн-кэшем OSV/CVE, который передаётся через `--advisories`. `npm audit` выполняется только для явно указанного локального проекта (`--project`) и требует доступа к npm registry или кэшу.
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
 * Лимиты, таймауты и конкурентность настраиваются в `config.json`.
@@ -286,6 +304,7 @@ scans/
         ├── ffuf_out.json                 # Результаты веб-фаззинга
         ├── inventory.json                # Инвентарь краулера: страницы, ссылки, формы, JS, параметры
         ├── api.json                      # API discovery: OpenAPI/GraphQL, методы и endpoint'ы
+        ├── tech.json                     # Технологии, JS-чанки, манифесты, advisories, npm audit
         ├── diff.json                     # Новые/исчезнувшие/сохранившиеся находки
         ├── findings.json                 # Стабильный JSON-экспорт (--format json)
         ├── findings.sarif                # SARIF 2.1.0 для CI (--format sarif)
@@ -307,6 +326,7 @@ scans/
 │   ├── findings.js     # Классификация находок по заголовкам и ffuf
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
+│   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
 │   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI

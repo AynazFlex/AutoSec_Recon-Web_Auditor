@@ -50,6 +50,16 @@
     "introspectGraphql": true,
     "respectRobots": true
   },
+  "inventory": {
+    "enabled": true,
+    "advisoriesPath": "",
+    "localProject": "",
+    "npmAudit": true,
+    "npmAuditTimeoutMs": 60000,
+    "manifests": true,
+    "maxManifests": 5,
+    "maxChunks": 200
+  },
   "output": {
     "formats": ["html"],
     "baseline": ""

@@ -57,6 +57,34 @@ test(
         const wordlist = path.join(workDir, "wordlist.txt");
         fs.writeFileSync(wordlist, "robots.txt\n", "utf-8");
         const baselinePath = path.join(workDir, "baseline.json");
+        const advisoriesPath = path.join(workDir, "advisories.json");
+        fs.writeFileSync(
+            advisoriesPath,
+            JSON.stringify({
+                vulns: [
+                    {
+                        id: "TEST-2026-SMOKE",
+                        summary: "Smoke WordPress issue",
+                        database_specific: { severity: "HIGH" },
+                        affected: [
+                            {
+                                package: { name: "wordpress" },
+                                ranges: [
+                                    {
+                                        type: "SEMVER",
+                                        events: [
+                                            { introduced: "6.0.0" },
+                                            { fixed: "6.4.3" },
+                                        ],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            }),
+            "utf-8"
+        );
 
         // Готовим два прогона: web_scanner выберет самый свежий и сравнит с предыдущим.
         const scanRoot = path.join(workDir, "scans", "smoke_local");
@@ -104,9 +132,14 @@ test(
             }
 
             if (req.url === "/") {
-                res.writeHead(200, { "Content-Type": "text/html" });
+                res.writeHead(200, {
+                    "Content-Type": "text/html",
+                    Server: "nginx/1.25.3",
+                    "X-Powered-By": "PHP/8.2.1",
+                });
                 res.end(
                     "<html><head><title>smoke</title>" +
+                        '<meta name="generator" content="WordPress 6.4.2">' +
                         '<script src="/app.js"></script></head><body>smoke' +
                         '<a href="/about">About</a>' +
                         '<form action="/login" method="post">' +
@@ -242,6 +275,8 @@ test(
                     "html,json,sarif",
                     "--baseline",
                     baselinePath,
+                    "--advisories",
+                    advisoriesPath,
                     "--cookie",
                     "session=smoke",
                     "--header",
@@ -384,6 +419,44 @@ test(
             assert.equal(apiInventory.schemaVersion, "1.0");
             assert.equal(apiInventory.stats.specsFound, 1);
 
+            assert.ok(
+                summary.tech,
+                "инвентарь технологий должен сохраниться"
+            );
+            const techByName = Object.fromEntries(
+                summary.tech.components.map((component) => [
+                    component.name,
+                    component,
+                ])
+            );
+            assert.equal(techByName.nginx?.version, "1.25.3");
+            assert.equal(techByName.PHP?.version, "8.2.1");
+            assert.equal(techByName.WordPress?.version, "6.4.2");
+            assert.ok(
+                summary.tech.advisories.some(
+                    (match) => match.advisoryId === "TEST-2026-SMOKE"
+                ),
+                "офлайн-advisory должен сопоставиться по версии"
+            );
+            assert.ok(
+                summary.findings.some(
+                    (finding) => finding.category === "inventory"
+                ),
+                "advisory должен дать находку inventory"
+            );
+            const techPath = path.join(scanRoot, runDir, "tech.json");
+            assert.ok(fs.existsSync(techPath));
+            const techInventory = JSON.parse(
+                fs.readFileSync(techPath, "utf-8")
+            );
+            assert.equal(techInventory.schemaVersion, "1.0");
+            assert.ok(
+                techInventory.chunks.some(
+                    (chunk) => chunk.url === `${baseUrl}/app.js`
+                ),
+                "JS-чанк должен попасть в инвентарь"
+            );
+
             const jsonPath = path.join(scanRoot, runDir, "findings.json");
             const sarifPath = path.join(scanRoot, runDir, "findings.sarif");
             assert.ok(fs.existsSync(jsonPath));
@@ -419,6 +492,8 @@ test(
             assert.ok(report.includes("Краулер: страницы, формы и параметры"));
             assert.ok(report.includes("API discovery"));
             assert.ok(report.includes("OpenAPI / Swagger"));
+            assert.ok(report.includes("Технологии и зависимости"));
+            assert.ok(report.includes("Advisories (CVE/OSV)"));
             assert.ok(report.includes("JS endpoints"));
             assert.ok(report.includes("/api/v1/users?page=1&amp;limit=20"));
             assert.ok(report.includes("smoke.local"));

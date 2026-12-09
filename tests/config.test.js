@@ -247,6 +247,25 @@ test("config.json может переопределить API-пути", () => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("CLI настраивает инвентарь технологий", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        project: "./target-project",
+        advisories: "./data/osv.json",
+        "no-npm-audit": true,
+    });
+
+    assert.equal(config.inventory.enabled, true);
+    assert.equal(config.inventory.localProject, "./target-project");
+    assert.equal(config.inventory.advisoriesPath, "./data/osv.json");
+    assert.equal(config.inventory.npmAudit, false);
+    assert.equal(config.inventory.manifests, true);
+
+    const disabled = loadConfig({ ...missingConfig, "no-inventory": true });
+    assert.equal(disabled.inventory.enabled, false);
+    assert.equal(DEFAULT_CONFIG.inventory.maxChunks, 200);
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));

@@ -126,6 +126,47 @@ function maliciousSummary() {
                 },
             ],
         },
+        tech: {
+            stats: {
+                components: 1,
+                versionedComponents: 1,
+                chunks: 1,
+                manifests: 1,
+                advisories: 1,
+                npmVulnerabilities: 1,
+            },
+            components: [
+                {
+                    name: XSS,
+                    version: XSS,
+                    source: XSS,
+                    confidence: XSS,
+                },
+            ],
+            next: { buildId: XSS, page: XSS },
+            chunks: [{ url: XSS, file: XSS, source: XSS }],
+            manifests: [{ url: XSS, type: XSS, status: 200, chunks: 1 }],
+            advisories: [
+                {
+                    advisoryId: XSS,
+                    severity: "high",
+                    summary: XSS,
+                    component: { name: XSS, version: XSS },
+                },
+            ],
+            npm: {
+                vulnerabilities: [
+                    {
+                        name: XSS,
+                        version: XSS,
+                        severity: "moderate",
+                        range: XSS,
+                        titles: [XSS],
+                        fixAvailable: { name: XSS, version: XSS },
+                    },
+                ],
+            },
+        },
         diff: {
             previousRun: XSS,
             counts: { added: 1, fixed: 0, persisting: 0 },
@@ -200,6 +241,16 @@ test("renderReport показывает API discovery", () => {
     assert.ok(html.includes("OpenAPI / Swagger"));
     assert.ok(html.includes("GraphQL"));
     assert.ok(html.includes("Проверенные API-кандидаты"));
+});
+
+test("renderReport показывает инвентарь технологий", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("Технологии и зависимости"));
+    assert.ok(html.includes("Компоненты"));
+    assert.ok(html.includes("JS-чанки и манифесты"));
+    assert.ok(html.includes("Advisories (CVE/OSV)"));
+    assert.ok(html.includes("npm audit"));
 });
 
 test("renderReport корректно работает с пустым summary", () => {
