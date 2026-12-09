@@ -13,6 +13,10 @@ import {
     parseNpmAuditOutput,
     buildInventory,
     buildInventoryFindings,
+    buildUnifiedInventory,
+    validateInventory,
+    INVENTORY_SCHEMA,
+    INVENTORY_SCHEMA_VERSION,
 } from "../lib/inventory.js";
 
 test("parseServerHeader извлекает продукты и версии", () => {
@@ -440,4 +444,268 @@ test("buildInventoryFindings: advisories и npm audit", () => {
     assert.ok(findings[1].evidence.includes("lodash@4.17.20"));
 
     assert.deepEqual(buildInventoryFindings({}), []);
+});
+
+test("buildUnifiedInventory объединяет crawl, JS, API и технологии", () => {
+    const origin = "https://inventory.test";
+    const crawl = {
+        pages: [
+            {
+                url: `${origin}/?a=1`,
+                status: 200,
+                depth: 0,
+                contentType: "text/html",
+                title: "Home",
+            },
+        ],
+        links: [{ from: `${origin}/`, to: `${origin}/about` }],
+        forms: [
+            {
+                page: `${origin}/`,
+                action: `${origin}/login`,
+                method: "POST",
+                enctype: "application/x-www-form-urlencoded",
+                parameters: [{ name: "user", type: "text" }],
+                hasPassword: true,
+                hasFile: false,
+                hasCsrfToken: false,
+            },
+        ],
+        scripts: [{ url: `${origin}/app.js`, page: `${origin}/` }],
+        parameters: [{ url: `${origin}/?a=1`, names: ["a"] }],
+        robots: { url: `${origin}/robots.txt`, fetched: true, status: 200 },
+        sitemapUrls: [`${origin}/about`],
+        settings: { maxDepth: 2, respectRobots: true },
+        truncated: { pages: false, links: false },
+        errors: [{ url: `${origin}/broken`, error: "ECONNRESET" }],
+    };
+    const api = {
+        openapi: [
+            {
+                url: `${origin}/openapi.json`,
+                status: 200,
+                specVersion: "3.0.1",
+                title: "Inventory API",
+                version: "1.0.0",
+                paths: [
+                    {
+                        path: "/users/{id}",
+                        methods: ["get", "delete"],
+                        parameters: ["id"],
+                    },
+                ],
+                stats: { paths: 1, operations: 2, parameters: 1 },
+                truncated: false,
+            },
+        ],
+        graphql: [
+            {
+                url: `${origin}/graphql`,
+                status: 200,
+                introspection: true,
+                queryType: "Query",
+                mutationType: "Mutation",
+                queries: [{ name: "user", args: ["id"] }],
+                mutations: [],
+                types: 12,
+            },
+        ],
+        endpoints: [
+            {
+                url: `${origin}/api/users`,
+                source: "common",
+                status: 200,
+                methods: ["GET", "POST"],
+                contentType: "application/json",
+                json: true,
+            },
+            {
+                url: `${origin}/?a=1`,
+                source: "crawl",
+                status: 200,
+                methods: ["GET"],
+                contentType: "text/html",
+                json: false,
+            },
+        ],
+        stats: { specsFound: 1, endpointsProbed: 2 },
+        settings: { maxCandidates: 40 },
+        errors: [{ url: `${origin}/api/missing`, error: "HTTP 404" }],
+    };
+    const tech = {
+        components: [
+            {
+                name: "nginx",
+                version: "1.25.3",
+                source: "server-header",
+                confidence: "high",
+            },
+        ],
+        chunks: [{ url: `${origin}/static/app.js`, file: "app.js" }],
+        manifests: [],
+        advisories: [],
+        npm: null,
+        stats: { components: 1, versionedComponents: 1 },
+        settings: { manifests: true },
+        errors: [{ url: `${origin}/manifest.json`, error: "timeout" }],
+    };
+    const jsEndpoints = [
+        {
+            url: "/api/v1/items?page=2",
+            kind: "fetch",
+            method: "GET",
+            parameters: ["page"],
+        },
+    ];
+
+    const inventory = buildUnifiedInventory({
+        baseUrl: `${origin}/`,
+        crawl,
+        api,
+        tech,
+        jsEndpoints,
+        now: () => new Date("2026-02-02T00:00:00Z"),
+    });
+
+    assert.equal(inventory.schemaVersion, INVENTORY_SCHEMA_VERSION);
+    assert.equal(inventory.generatedAt, "2026-02-02T00:00:00.000Z");
+    assert.equal(inventory.origin, origin);
+    assert.deepEqual(inventory.sources, {
+        crawl: true,
+        api: true,
+        tech: true,
+        jsEndpoints: true,
+    });
+
+    const urls = Object.fromEntries(
+        inventory.urls.map((entry) => [entry.url, entry])
+    );
+    assert.equal(urls[`${origin}/?a=1`].status, 200);
+    assert.deepEqual(urls[`${origin}/?a=1`].methods, ["GET"]);
+    assert.deepEqual(urls[`${origin}/?a=1`].parameters, ["a"]);
+    assert.deepEqual(urls[`${origin}/api/users`].methods, ["GET", "POST"]);
+    assert.equal(urls[`${origin}/api/v1/items?page=2`].source, "js");
+    assert.deepEqual(inventory.urls.map((entry) => entry.url), [
+        `${origin}/?a=1`,
+        `${origin}/api/users`,
+        `${origin}/api/v1/items?page=2`,
+    ].sort());
+
+    const parameters = Object.fromEntries(
+        inventory.parameters.map((entry) => [entry.url, entry.names])
+    );
+    assert.deepEqual(parameters[`${origin}/?a=1`], ["a"]);
+    assert.deepEqual(parameters[`${origin}/api/v1/items?page=2`], ["page"]);
+
+    assert.deepEqual(inventory.forms, crawl.forms);
+    assert.deepEqual(inventory.links, crawl.links);
+    assert.deepEqual(inventory.scripts, crawl.scripts);
+    assert.equal(inventory.api.openapi[0].title, "Inventory API");
+    assert.deepEqual(inventory.api.openapi[0].paths[0].methods, [
+        "get",
+        "delete",
+    ]);
+    assert.equal(inventory.api.graphql[0].introspection, true);
+    assert.equal(inventory.technologies.components[0].name, "nginx");
+    assert.equal(inventory.technologies.chunks.length, 1);
+
+    assert.deepEqual(inventory.stats, {
+        urls: inventory.urls.length,
+        pages: 1,
+        links: 1,
+        forms: 1,
+        parameters: 2,
+        scripts: 1,
+        jsEndpoints: 1,
+        apiEndpoints: 2,
+        openapi: 1,
+        graphql: 1,
+        technologies: 1,
+        errors: 3,
+    });
+    assert.deepEqual(inventory.errors.map((entry) => entry.source), [
+        "crawl",
+        "api",
+        "tech",
+    ]);
+
+    const validation = validateInventory(inventory);
+    assert.deepEqual(validation, { valid: true, errors: [] });
+    assert.doesNotThrow(() => JSON.stringify(inventory));
+});
+
+test("buildUnifiedInventory работает без данных этапов", () => {
+    const inventory = buildUnifiedInventory({
+        baseUrl: "https://empty.test",
+        now: () => new Date("2026-02-03T00:00:00Z"),
+    });
+
+    assert.deepEqual(inventory.sources, {
+        crawl: false,
+        api: false,
+        tech: false,
+        jsEndpoints: false,
+    });
+    for (const field of ["urls", "parameters", "forms", "links", "pages", "scripts"]) {
+        assert.deepEqual(inventory[field], []);
+    }
+    assert.deepEqual(inventory.api.openapi, []);
+    assert.deepEqual(inventory.api.graphql, []);
+    assert.deepEqual(inventory.api.endpoints, []);
+    assert.deepEqual(inventory.technologies.components, []);
+    assert.equal(inventory.robots, null);
+    assert.deepEqual(inventory.errors, []);
+    assert.deepEqual(validateInventory(inventory), {
+        valid: true,
+        errors: [],
+    });
+
+    assert.throws(
+        () => buildUnifiedInventory({ baseUrl: "ftp://empty.test" }),
+        /только http\/https/
+    );
+});
+
+test("validateInventory находит нарушения схемы", () => {
+    const valid = buildUnifiedInventory({ baseUrl: "https://schema.test" });
+
+    assert.equal(validateInventory(null).valid, false);
+    assert.equal(validateInventory([]).valid, false);
+
+    const wrongVersion = { ...valid, schemaVersion: "2.0" };
+    const wrongVersionResult = validateInventory(wrongVersion);
+    assert.equal(wrongVersionResult.valid, false);
+    assert.ok(
+        wrongVersionResult.errors.some((error) =>
+            error.includes("schemaVersion")
+        )
+    );
+
+    const missingUrls = { ...valid };
+    delete missingUrls.urls;
+    const missingUrlsResult = validateInventory(missingUrls);
+    assert.equal(missingUrlsResult.valid, false);
+    assert.ok(
+        missingUrlsResult.errors.some((error) => error.includes("urls"))
+    );
+
+    const brokenApi = { ...valid, api: { openapi: [], graphql: [] } };
+    const brokenApiResult = validateInventory(brokenApi);
+    assert.equal(brokenApiResult.valid, false);
+    assert.ok(
+        brokenApiResult.errors.some((error) =>
+            error.includes("api.endpoints")
+        )
+    );
+
+    const brokenParameter = {
+        ...valid,
+        parameters: [{ url: "https://schema.test/" }],
+    };
+    assert.equal(validateInventory(brokenParameter).valid, false);
+
+    assert.equal(INVENTORY_SCHEMA.type, "object");
+    assert.ok(INVENTORY_SCHEMA.required.includes("urls"));
+    assert.ok(INVENTORY_SCHEMA.required.includes("api"));
+    assert.ok(INVENTORY_SCHEMA.required.includes("technologies"));
 });

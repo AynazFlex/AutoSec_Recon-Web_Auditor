@@ -28,10 +28,11 @@
 * **Профили аутентификации и роли**: Отдельные cookie/заголовки/token для `guest`, `user`, `admin` (или своих ролей), активный профиль через `--auth-profile` и сравнение ответов между ролями с изоляцией учётных данных.
 * **Фаззинг веб-ресурсов**: Поиск скрытых каталогов и чувствительных файлов (`.env`, `.git`, `wp-config.php` и др.) с помощью `ffuf`, ограничением скорости и фильтрацией по кодам ответа.
 * **Детекция CMS и стека**: Эвристическое определение CMS (Next.js, WordPress, 1C-Bitrix) и веб-сервера.
-* **Краулер ссылок и форм**: Same-origin обход с учётом `robots.txt` и `sitemap.xml`, ограничение глубины и числа страниц, инвентарь страниц, ссылок, форм, внешних JS и query-параметров (`inventory.json`). Формы не отправляются; пароль в GET-форме и HTTP-action помечаются находками.
+* **Краулер ссылок и форм**: Same-origin обход с учётом `robots.txt` и `sitemap.xml`, ограничение глубины и числа страниц, инвентарь страниц, ссылок, форм, внешних JS и query-параметров (в едином `inventory.json`). Формы не отправляются; пароль в GET-форме и HTTP-action помечаются находками.
 * **JS endpoints**: Извлечение same-origin API-путей и параметров из `fetch`/`axios`/jQuery/XHR, URL-свойств и шаблонов (`:id`, `${id}`) во всех crawled-скриптах и inline-блоках; дедупликация и вывод в отчёте.
 * **API discovery**: Поиск OpenAPI/Swagger-схем, GraphQL introspection (read-only GET), проверка типовых API-путей и endpoint'ов из JS/краулера через `OPTIONS`/`GET`; сохранение схемы, методов и параметров в `api.json`.
 * **Инвентарь технологий**: Версии nginx/Apache/Node.js/PHP/WordPress/Next.js и других компонентов из заголовков, cookie и HTML; JS-чанки, Next.js build data и манифесты; офлайн-кэш CVE/OSV с точным сопоставлением версий и `npm audit` для локального проекта (`tech.json`).
+* **Единый инвентарь**: `inventory.json` объединяет URL-индекс, параметры, формы, ссылки, JS-endpoint'ы, API discovery и технологии; структура описана JSON Schema (`INVENTORY_SCHEMA`) и проверяется при записи.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -302,7 +303,7 @@ scans/
         ├── scan_example_com_nmap_report.xml# XML-отчет Nmap
         ├── scan_example_com_metasploit.rc  # Готовый скрипт для Metasploit
         ├── ffuf_out.json                 # Результаты веб-фаззинга
-        ├── inventory.json                # Инвентарь краулера: страницы, ссылки, формы, JS, параметры
+        ├── inventory.json                # Единый инвентарь: URL, параметры, формы, JS-endpoint'ы, API, технологии
         ├── api.json                      # API discovery: OpenAPI/GraphQL, методы и endpoint'ы
         ├── tech.json                     # Технологии, JS-чанки, манифесты, advisories, npm audit
         ├── diff.json                     # Новые/исчезнувшие/сохранившиеся находки

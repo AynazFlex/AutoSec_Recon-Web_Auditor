@@ -376,6 +376,29 @@ test(
                 ),
                 "внешний JS должен попасть в инвентарь"
             );
+            assert.ok(
+                Array.isArray(inventory.urls) && inventory.urls.length > 0,
+                "единый инвентарь должен содержать индекс URL"
+            );
+            assert.equal(
+                inventory.api.endpoints.length,
+                summary.api.endpoints.length,
+                "API endpoint'ы должны попасть в единый inventory.json"
+            );
+            assert.equal(inventory.technologies.stats.components, 3);
+            assert.ok(
+                inventory.technologies.components.some(
+                    (component) => component.name === "nginx"
+                ),
+                "технологии должны попасть в единый inventory.json"
+            );
+            assert.ok(
+                inventory.parameters.some(
+                    (entry) => entry.url === `${baseUrl}/?a=1`
+                ) ||
+                    inventory.parameters.length >= 1,
+                "параметры должны попасть в единый инвентарь"
+            );
 
             const endpointUrls = summary.jsEndpoints.map(
                 (endpoint) => endpoint.url

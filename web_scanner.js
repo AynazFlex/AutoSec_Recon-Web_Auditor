@@ -29,7 +29,12 @@ import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { crawlSite, buildCrawlFindings, extractScripts, extractJsEndpoints } from "./lib/crawl.js";
 import { discoverApi, buildApiFindings } from "./lib/api.js";
-import { buildInventory, buildInventoryFindings } from "./lib/inventory.js";
+import {
+    buildInventory,
+    buildInventoryFindings,
+    buildUnifiedInventory,
+    validateInventory,
+} from "./lib/inventory.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
 import {
@@ -585,12 +590,6 @@ async function crawlSiteContent(baseUrl) {
 
         scanSummary.crawl = inventory;
 
-        fs.writeFileSync(
-            path.join(RUN_DIR, "inventory.json"),
-            JSON.stringify(inventory, null, 2),
-            "utf-8"
-        );
-
         for (const finding of buildCrawlFindings(inventory)) {
             add(finding);
         }
@@ -1002,6 +1001,51 @@ async function collectTechInventory(baseUrl) {
     }
 }
 
+/**
+ * D1.5: единый `inventory.json` — URL, параметры, формы, JS-endpoint'ы,
+ * API и технологии. Пишется после всех этапов discovery.
+ */
+function writeUnifiedInventory(baseUrl) {
+    try {
+        const inventory = buildUnifiedInventory({
+            baseUrl,
+            crawl: scanSummary.crawl,
+            api: scanSummary.api,
+            tech: scanSummary.tech,
+            jsEndpoints: scanSummary.jsEndpoints,
+        });
+
+        const validation = validateInventory(inventory);
+        if (!validation.valid) {
+            logLine(
+                `[inventory] схема inventory.json: ${validation.errors.join("; ")}`
+            );
+            console.warn(
+                `\x1b[33m[!] inventory.json не соответствует схеме: ${validation.errors.join("; ")}\x1b[0m`
+            );
+        }
+
+        fs.writeFileSync(
+            path.join(RUN_DIR, "inventory.json"),
+            JSON.stringify(inventory, null, 2),
+            "utf-8"
+        );
+
+        console.log(
+            `  \x1b[36m[*] inventory.json: URL ${inventory.stats.urls}, ` +
+                `параметров ${inventory.stats.parameters}, ` +
+                `форм ${inventory.stats.forms}, ` +
+                `JS-endpoint'ов ${inventory.stats.jsEndpoints}, ` +
+                `API ${inventory.stats.apiEndpoints}\x1b[0m`
+        );
+    } catch (err) {
+        logLine(`[inventory] ${err.message}`);
+        console.warn(
+            `\x1b[33m[!] Не удалось сохранить единый inventory.json: ${err.message}\x1b[0m`
+        );
+    }
+}
+
 function compareWithPreviousRun() {
     const previousDir = findPreviousRunDir(RUN_DIR);
     if (!previousDir) return null;
@@ -1053,6 +1097,7 @@ async function main() {
     await extractAndScanJs(baseUrl);
     await discoverApiContent(baseUrl);
     await collectTechInventory(baseUrl);
+    writeUnifiedInventory(baseUrl);
 
     scanSummary.diff = compareWithPreviousRun();
     if (scanSummary.diff) {
