@@ -344,6 +344,7 @@ test("встроенная проверка security.txt работает чер
     assert.ok(registry.has("cookies.flags"));
     assert.ok(registry.has("redirects.open"));
     assert.ok(registry.has("csrf.tokens"));
+    assert.ok(registry.has("xss.reflected"));
 
     const found = await runChecks({
         registry,

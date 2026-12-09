@@ -161,6 +161,7 @@ test(
                     '<html><head><title>About</title></head><body>' +
                         '<a href="/login?ref=about">Login</a>' +
                         '<a href="/redirect?next=/home">Continue</a>' +
+                        '<a href="/echo?q=hello">Echo</a>' +
                         '<form action="/settings/profile" method="post">' +
                         '<input name="email" type="email"></form>' +
                         "</body></html>"
@@ -181,6 +182,18 @@ test(
                 res.writeHead(200, { "Content-Type": "text/html" });
                 res.end(
                     "<html><head><title>Redirect</title></head></html>"
+                );
+                return;
+            }
+
+            if (req.url.startsWith("/echo")) {
+                const q = new URL(
+                    req.url,
+                    `http://${req.headers.host}`
+                ).searchParams.get("q") || "";
+                res.writeHead(200, { "Content-Type": "text/html" });
+                res.end(
+                    `<html><head><title>Echo</title></head><body><p>${q}</p></body></html>`
                 );
                 return;
             }
@@ -324,6 +337,7 @@ test(
                     "session=smoke",
                     "--header",
                     "Authorization: Bearer smoke",
+                    "--active",
                 ],
                 { SCAN_BASE_URL: baseUrl }
             );
@@ -583,6 +597,10 @@ test(
                 checkFindingIds.some((id) => id.startsWith("checks.csrf.")),
                 "POST-форма без CSRF-токена должна дать находку"
             );
+            assert.ok(
+                checkFindingIds.some((id) => id.startsWith("checks.xss.")),
+                "reflected XSS на /echo должен быть подтверждён"
+            );
             for (const id of [
                 "headers.csp",
                 "headers.hsts",
@@ -591,6 +609,7 @@ test(
                 "cookies.flags",
                 "redirects.open",
                 "csrf.tokens",
+                "xss.reflected",
             ]) {
                 assert.ok(
                     summary.checks.results.some(

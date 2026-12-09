@@ -381,8 +381,7 @@ test("CSRF: POST-формы без токена, логин пропускает
 
 test("реестр по умолчанию регистрирует все пассивные проверки C2.2", async () => {
     const registry = createDefaultCheckRegistry();
-    const ids = registry.list().map((check) => check.id);
-    for (const id of [
+    const passiveIds = [
         "http.security-txt",
         "headers.csp",
         "headers.hsts",
@@ -391,20 +390,25 @@ test("реестр по умолчанию регистрирует все па�
         "cookies.flags",
         "redirects.open",
         "csrf.tokens",
-    ]) {
-        assert.ok(ids.includes(id), `нет проверки ${id}`);
+    ];
+
+    for (const id of passiveIds) {
+        const check = registry.get(id);
+        assert.ok(check, `нет проверки ${id}`);
+        assert.equal(check.active, false, `${id} должна быть пассивной`);
     }
-    assert.ok(registry.list().every((check) => check.active === false));
+    assert.equal(registry.get("xss.reflected")?.active, true);
 
     const result = await runChecks({
         registry,
         httpClient: fakeClient(() => response()),
         baseUrl: BASE,
+        selected: passiveIds,
         inventory: { parameters: [], forms: [] },
         rate: 0,
     });
 
-    assert.equal(result.stats.checks, ids.length);
-    assert.equal(result.stats.completed, ids.length);
+    assert.equal(result.stats.checks, passiveIds.length);
+    assert.equal(result.stats.completed, passiveIds.length);
     assert.equal(result.stats.errors, 0);
 });

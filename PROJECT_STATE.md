@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок) и C2.2 (пассивные клиентские проверки) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки) и C2.3a (reflected XSS) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.3 — инъекции (safe mode)** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **C2.3b — error/time-based SQLi** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -49,7 +49,8 @@
 - D1.5 (`lib/inventory.js`, `web_scanner.js`): единый `inventory.json` (`buildUnifiedInventory`) с URL-индексом (`urls`), параметрами, формами, ссылками, страницами, скриптами, JS-endpoint'ами, секцией `api` (OpenAPI/GraphQL/endpoint'ы) и `technologies` (компоненты/чанки/манифесты/advisories/npm); JSON Schema `INVENTORY_SCHEMA` и структурный `validateInventory`; запись после всех этапов discovery, старые ключи краулера сохранены для совместимости.
 - C2.1 (`lib/checks/index.js`, `web_scanner.js`, `lib/config.js`): реестр проверок (`createCheckRegistry`), runner (`runChecks`) с выбором `--check`, `--dry-run`, `--active`, evidence capture с редактированием `Authorization`/`Cookie`/`Set-Cookie` и обрезкой тела, лимит `maxRequestsPerCheck`, общий rate limit и таймаут на проверку; встроенная пассивная проверка `http.security-txt`; `summary.checks` + `checks.json`; категория `checks`; конфиг `checks` и флаги `--check`, `--dry-run`, `--active`.
 - C2.2 (`lib/checks/headers.js`, `cors.js`, `cookies.js`, `redirects.js`, `csrf.js`, `helpers.js`): пассивные клиентские проверки — CSP (unsafe-inline/unsafe-eval/wildcard, object-src, base-uri), HSTS (max-age, includeSubDomains), clickjacking (XFO/CSP frame-ancestors), CORS (отражение Origin, credentials, wildcard, null), cookie-флаги (Secure/HttpOnly/SameSite/`__Host-`/`__Secure-`), open redirect по redirect-параметрам из инвентаря с проверкой `Location` без перехода, CSRF-токены в state-changing формах (без отправки форм); `http.followRedirects:false` для безопасного чтения редиректа; значения cookie не попадают в находки/evidence.
-- Тесты `node:test` (164 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок и пассивных клиентских проверок на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.3a (`lib/checks/xss.js`): активная проверка reflected XSS (`xss.reflected`), требует `--active`; берёт query-параметры из `inventory.json`, подставляет уникальный payload с `</script><svg/onload=…>`, делает только GET и создаёт high-находку лишь при точном неэкранированном отражении в HTML; JSON/не-HTML ответы пропускаются, лимит кандидатов и `checks.maxRequestsPerCheck` соблюдаются; evidence содержит request/response и фрагмент отражения.
+- Тесты `node:test` (169 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок и reflected XSS на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -85,6 +86,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/checks/cookies.js` — cookie-флаги Secure/HttpOnly/SameSite и префиксы.
 - `lib/checks/redirects.js` — open redirect по параметрам инвентаря.
 - `lib/checks/csrf.js` — эвристика CSRF-токенов в формах.
+- `lib/checks/xss.js` — активная проверка reflected XSS (требует `--active`).
 - `lib/checks/helpers.js` — разбор заголовков/cookie/CSP и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
@@ -101,11 +103,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.3** — инъекции (safe mode).
-2. **C2.4** — контроль доступа.
-3. **C2.5** — аутентификация и сессии.
+1. **C2.3b** — error/time-based SQLi.
+2. **C2.3c** — path traversal/LFI и SSRF.
+3. **C2.4** — контроль доступа.
 
 ## Журнал сессий
+
+### 2026-12-09 (C2.3a)
+
+- Задача: C2.3a — reflected XSS (safe mode).
+- Статус: done.
+- Изменено: `lib/checks/xss.js` (новый: сбор query-параметров из инвентаря, уникальный payload, подтверждение неэкранированного отражения в HTML, лимиты), `lib/checks/index.js` (регистрация `xss.reflected`), `tests/checks-injection.test.js` (новый), `tests/checks-passive.test.js`, `tests/checks.test.js`, `tests/smoke.test.js` (стенд `/echo` + `--active`), `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 169/169; `node --check` — без ошибок.
+- Следующий шаг: **C2.3b — error/time-based SQLi**.
+- Блокеры: нет.
+- Примечание: `xss.reflected` — активная (`active:true`) и по умолчанию пропускается без `--active`. Отправляются только `GET`-запросы в scope; payload содержит `</script><svg/onload=alert(1)>` и уникальный маркер. Находка создаётся только при точном вхождении payload в HTML-тело (экранированный вывод не считается XSS). POST/JSON-параметры и заголовки пока не проверяются; для полноты нужен ручной/браузерный этап.
 
 ### 2026-12-09 (C2.2)
 
