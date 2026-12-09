@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки) и C2.3a (reflected XSS) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS) и C2.3b (error/time-based SQLi) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.3b — error/time-based SQLi** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **C2.3c — path traversal/LFI и SSRF** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -50,7 +50,8 @@
 - C2.1 (`lib/checks/index.js`, `web_scanner.js`, `lib/config.js`): реестр проверок (`createCheckRegistry`), runner (`runChecks`) с выбором `--check`, `--dry-run`, `--active`, evidence capture с редактированием `Authorization`/`Cookie`/`Set-Cookie` и обрезкой тела, лимит `maxRequestsPerCheck`, общий rate limit и таймаут на проверку; встроенная пассивная проверка `http.security-txt`; `summary.checks` + `checks.json`; категория `checks`; конфиг `checks` и флаги `--check`, `--dry-run`, `--active`.
 - C2.2 (`lib/checks/headers.js`, `cors.js`, `cookies.js`, `redirects.js`, `csrf.js`, `helpers.js`): пассивные клиентские проверки — CSP (unsafe-inline/unsafe-eval/wildcard, object-src, base-uri), HSTS (max-age, includeSubDomains), clickjacking (XFO/CSP frame-ancestors), CORS (отражение Origin, credentials, wildcard, null), cookie-флаги (Secure/HttpOnly/SameSite/`__Host-`/`__Secure-`), open redirect по redirect-параметрам из инвентаря с проверкой `Location` без перехода, CSRF-токены в state-changing формах (без отправки форм); `http.followRedirects:false` для безопасного чтения редиректа; значения cookie не попадают в находки/evidence.
 - C2.3a (`lib/checks/xss.js`): активная проверка reflected XSS (`xss.reflected`), требует `--active`; берёт query-параметры из `inventory.json`, подставляет уникальный payload с `</script><svg/onload=…>`, делает только GET и создаёт high-находку лишь при точном неэкранированном отражении в HTML; JSON/не-HTML ответы пропускаются, лимит кандидатов и `checks.maxRequestsPerCheck` соблюдаются; evidence содержит request/response и фрагмент отражения.
-- Тесты `node:test` (169 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок и reflected XSS на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.3b (`lib/checks/sqli.js`): активные `sqli.error` и `sqli.time`, требуют `--active`; берут query-параметры из inventory, делают только GET. Error-based ищет специфичные сигнатуры SQL-ошибок (MySQL/PostgreSQL/MSSQL/Oracle/SQLite/JDBC/ODBC) и подтверждает повторным запросом; baseline с уже имеющейся SQL-ошибкой пропускается. Time-based подставляет `SLEEP(2)`/`pg_sleep(2)`/`WAITFOR DELAY` и подтверждает задержку ≥1 с относительно baseline повторным запросом. Ограничения кандидатов и `checks.maxRequestsPerCheck` соблюдаются; evidence содержит request/response и фрагмент ошибки/тайминги.
+- Тесты `node:test` (174 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS и SQLi на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -87,7 +88,8 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/checks/redirects.js` — open redirect по параметрам инвентаря.
 - `lib/checks/csrf.js` — эвристика CSRF-токенов в формах.
 - `lib/checks/xss.js` — активная проверка reflected XSS (требует `--active`).
-- `lib/checks/helpers.js` — разбор заголовков/cookie/CSP и стабильные id.
+- `lib/checks/sqli.js` — активные error/time-based SQLi-проверки (требуют `--active`).
+- `lib/checks/helpers.js` — разбор заголовков/cookie/CSP, сбор query-кандидатов и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
@@ -103,11 +105,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.3b** — error/time-based SQLi.
-2. **C2.3c** — path traversal/LFI и SSRF.
-3. **C2.4** — контроль доступа.
+1. **C2.3c** — path traversal/LFI и SSRF.
+2. **C2.4** — контроль доступа.
+3. **C2.5** — аутентификация и сессии.
 
 ## Журнал сессий
+
+### 2026-12-09 (C2.3b)
+
+- Задача: C2.3b — error/time-based SQLi (safe mode).
+- Статус: done.
+- Изменено: `lib/checks/sqli.js` (новый: `sqli.error`, `sqli.time`, сигнатуры SQL-ошибок, baseline, подтверждение, тайминги, лимиты), `lib/checks/helpers.js` (`collectQueryCandidates`, `withQueryValue`), `lib/checks/xss.js` (переведён на общий сбор кандидатов), `lib/checks/index.js` (регистрация проверок), `tests/checks-sqli.test.js` (новый), `tests/checks.test.js`, `tests/smoke.test.js`, `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 174/174; `node --check` — без ошибок.
+- Следующий шаг: **C2.3c — path traversal/LFI и SSRF**.
+- Блокеры: нет.
+- Примечание: обе проверки активные (`active:true`) и без `--active` пропускаются. Используются только GET-запросы в scope. Error-based требует появления сигнатуры SQL-ошибки, которой не было в baseline, и подтверждает её повторным запросом; time-based использует SLEEP(2)/pg_sleep(2)/WAITFOR, сравнивает с baseline и требует повторного подтверждения задержки ≥1 с. Максимум 4 кандидата для error-based и 2 для time-based; time-based может добавить несколько секунд к скану. POST/JSON-параметры, заголовки и слепые boolean-based сценарии не проверяются.
 
 ### 2026-12-09 (C2.3a)
 

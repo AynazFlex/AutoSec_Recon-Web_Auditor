@@ -36,6 +36,7 @@
 * **Фреймворк проверок**: Реестр пассивных и активных проверок, выбор через `--check`, `--dry-run` и `--active`; evidence capture с редактированием секретных заголовков, лимит запросов на проверку и общий rate limit.
 * **Пассивные клиентские проверки**: CSP (unsafe-inline/unsafe-eval/wildcard, object-src, base-uri), HSTS (max-age, includeSubDomains), clickjacking (X-Frame-Options/CSP frame-ancestors), CORS (отражение Origin, credentials, wildcard), cookie-флаги (Secure/HttpOnly/SameSite/префиксы), open redirect по параметрам из инвентаря и CSRF-токены в формах.
 * **Reflected XSS (active)**: Подстановка уникального HTML/JS payload в query-параметры из инвентаря и подтверждение неэкранированного отражения в HTML; только `GET`, запускается явно через `--active`.
+* **SQLi (active, safe mode)**: Error-based поиск сигнатур SQL-ошибок относительно baseline и time-based проверка `SLEEP`/`pg_sleep`/`WAITFOR` с повторным подтверждением задержки; только `GET`, требует `--active`.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -256,6 +257,7 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --check headers.csp,headers.hsts,headers.clickjacking,cors.policy
 ./run.sh example.com --check cookies.flags,redirects.open,csrf.tokens
 ./run.sh example.com --active --check xss.reflected
+./run.sh example.com --active --check sqli.error,sqli.time
 ./run.sh example.com --active
 ```
 
@@ -293,7 +295,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 * CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
 * Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки. JS-endpoint'ы извлекаются из уже загруженных скриптов и не вызываются.
 * API discovery пассивен: использует только `GET`/`HEAD`/`OPTIONS`, GraphQL introspection — read-only GET-запрос; найденные endpoint'ы не атакуются и значения параметров не подставляются.
-* Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
+* Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. C2.3b добавляет `sqli.error` (сигнатуры SQL-ошибок, которых не было в baseline, с повтором) и `sqli.time` (`SLEEP`/`pg_sleep`/`WAITFOR` с подтверждением задержки); time-based может замедлить скан на несколько секунд. Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
 * Инвентарь технологий не выдумывает CVE: находки появляются только при точном совпадении имени и версии/диапазона с офлайн-кэшем OSV/CVE, который передаётся через `--advisories`. `npm audit` выполняется только для явно указанного локального проекта (`--project`) и требует доступа к npm registry или кэшу.
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
@@ -353,7 +355,7 @@ scans/
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
 │   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
-│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; пассивные C2.2 и активная XSS C2.3a
+│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2, XSS и SQLi
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
 │   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI

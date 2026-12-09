@@ -610,6 +610,8 @@ test(
                 "redirects.open",
                 "csrf.tokens",
                 "xss.reflected",
+                "sqli.error",
+                "sqli.time",
             ]) {
                 assert.ok(
                     summary.checks.results.some(
