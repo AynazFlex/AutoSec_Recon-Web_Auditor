@@ -28,6 +28,7 @@ import {
 import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { crawlSite, buildCrawlFindings, extractScripts, extractJsEndpoints } from "./lib/crawl.js";
+import { discoverApi, buildApiFindings } from "./lib/api.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
 import {
@@ -107,6 +108,7 @@ let scanSummary = {
     authRoles: [],
     authRoleDiffs: [],
     crawl: null,
+    api: null,
     findings: [],
     diff: null,
 };
@@ -130,7 +132,7 @@ if (!Array.isArray(scanSummary.findings)) scanSummary.findings = [];
 if (!Array.isArray(scanSummary.liveHosts)) scanSummary.liveHosts = [];
 
 // Повторный запуск веб-аудита не должен дублировать его собственные находки.
-const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl"]);
+const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl", "api"]);
 scanSummary.findings = scanSummary.findings.filter(
     (finding) => !WEB_CATEGORIES.has(finding.category)
 );
@@ -618,6 +620,27 @@ async function fetchCrawlPage(url) {
     };
 }
 
+async function fetchApiPage(url, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
+    const maxBodyBytes =
+        Number(options.maxBodyBytes) || config.api.maxSpecBytes;
+    const response = await httpClient.request(url, {
+        method,
+        responseType: "text",
+        maxBodyBytes,
+    });
+
+    return {
+        status: response.status,
+        contentType: response.headers?.["content-type"] || "",
+        headers: response.headers || {},
+        body:
+            typeof response.data === "string"
+                ? response.data
+                : String(response.data ?? ""),
+    };
+}
+
 async function detectCMS(baseUrl) {
     console.log(
         `\n\x1b[34m--- ЭТАП 4: Определение CMS и веб-технологий ---\x1b[0m`
@@ -841,6 +864,60 @@ async function extractAndScanJs(baseUrl) {
     }
 }
 
+async function discoverApiContent(baseUrl) {
+    console.log(
+        `\n\x1b[34m--- ЭТАП 7: API discovery ---\x1b[0m`
+    );
+
+    scanSummary.api = null;
+
+    if (!config.api.enabled) {
+        console.log(
+            "  \x1b[36m[*] API discovery отключён (api.enabled=false)\x1b[0m"
+        );
+        return;
+    }
+
+    try {
+        const api = await discoverApi({
+            baseUrl,
+            fetchPage: fetchApiPage,
+            jsEndpoints: scanSummary.jsEndpoints,
+            crawl: scanSummary.crawl,
+            maxCandidates: config.api.maxCandidates,
+            maxSpecBytes: config.api.maxSpecBytes,
+            maxSpecPaths: config.api.maxSpecPaths,
+            introspectGraphql: config.api.introspectGraphql,
+            respectRobots: config.api.respectRobots && config.crawl.enabled,
+            specPaths: config.api.specPaths,
+            graphqlPaths: config.api.graphqlPaths,
+            commonPaths: config.api.commonPaths,
+        });
+
+        scanSummary.api = api;
+
+        fs.writeFileSync(
+            path.join(RUN_DIR, "api.json"),
+            JSON.stringify(api, null, 2),
+            "utf-8"
+        );
+
+        for (const finding of buildApiFindings(api)) {
+            add(finding);
+        }
+
+        console.log(
+            `  \x1b[36m[*] OpenAPI: ${api.stats.specsFound}, GraphQL: ${api.stats.graphqlFound} ` +
+                `(introspection: ${api.stats.graphqlIntrospection}), endpoint'ов: ${api.stats.endpointsProbed}\x1b[0m`
+        );
+    } catch (err) {
+        logLine(`[api] ${err.message}`);
+        console.warn(
+            `\x1b[33m[!] API discovery завершился с ошибкой: ${err.message}\x1b[0m`
+        );
+    }
+}
+
 function compareWithPreviousRun() {
     const previousDir = findPreviousRunDir(RUN_DIR);
     if (!previousDir) return null;
@@ -890,6 +967,7 @@ async function main() {
     await detectCMS(baseUrl);
     await crawlSiteContent(baseUrl);
     await extractAndScanJs(baseUrl);
+    await discoverApiContent(baseUrl);
 
     scanSummary.diff = compareWithPreviousRun();
     if (scanSummary.diff) {

@@ -88,6 +88,44 @@ function maliciousSummary() {
             ],
             parameters: [{ url: XSS, names: [XSS] }],
         },
+        api: {
+            stats: {
+                specsFound: 1,
+                graphqlFound: 1,
+                graphqlIntrospection: 1,
+                endpointsProbed: 1,
+            },
+            openapi: [
+                {
+                    url: XSS,
+                    title: XSS,
+                    version: XSS,
+                    specVersion: XSS,
+                    stats: { paths: 1, operations: 1 },
+                    securitySchemes: [{ name: XSS }],
+                },
+            ],
+            graphql: [
+                {
+                    url: XSS,
+                    introspection: true,
+                    queryType: XSS,
+                    queries: [{ name: XSS }],
+                    mutations: [],
+                    types: 1,
+                },
+            ],
+            endpoints: [
+                {
+                    url: XSS,
+                    source: XSS,
+                    status: 200,
+                    methods: [XSS],
+                    json: true,
+                    contentType: XSS,
+                },
+            ],
+        },
         diff: {
             previousRun: XSS,
             counts: { added: 1, fixed: 0, persisting: 0 },
@@ -153,6 +191,15 @@ test("renderReport показывает JS endpoints", () => {
 
     assert.ok(html.includes("JS endpoints (1)"));
     assert.ok(html.includes("ИСТОЧНИК"));
+});
+
+test("renderReport показывает API discovery", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("API discovery"));
+    assert.ok(html.includes("OpenAPI / Swagger"));
+    assert.ok(html.includes("GraphQL"));
+    assert.ok(html.includes("Проверенные API-кандидаты"));
 });
 
 test("renderReport корректно работает с пустым summary", () => {

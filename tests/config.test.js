@@ -208,6 +208,45 @@ test("CLI настраивает краулер и может его отклю�
     assert.equal(DEFAULT_CONFIG.crawl.maxDepth, 2);
 });
 
+test("CLI настраивает API discovery и может его отключить", () => {
+    const enabled = loadConfig({
+        ...missingConfig,
+        "api-candidates": "5",
+    });
+
+    assert.equal(enabled.api.enabled, true);
+    assert.equal(enabled.api.maxCandidates, 5);
+    assert.equal(enabled.api.introspectGraphql, true);
+    assert.equal(enabled.api.respectRobots, true);
+    assert.equal(enabled.api.maxSpecBytes, 2 * 1024 * 1024);
+
+    const disabled = loadConfig({ ...missingConfig, "no-api": true });
+    assert.equal(disabled.api.enabled, false);
+    assert.equal(DEFAULT_CONFIG.api.maxCandidates, 40);
+});
+
+test("config.json может переопределить API-пути", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-api-"));
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+            api: {
+                specPaths: ["/custom/openapi.json", "http://bad"],
+                commonPaths: ["/api/custom"],
+            },
+        }),
+        "utf-8"
+    );
+
+    const config = loadConfig({ config: configPath });
+
+    assert.deepEqual(config.api.specPaths, ["/custom/openapi.json"]);
+    assert.deepEqual(config.api.commonPaths, ["/api/custom"]);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));

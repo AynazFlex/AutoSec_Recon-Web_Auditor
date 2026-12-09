@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы) и D1.2b (краулер: JS/параметры) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры) и D1.3 (API discovery) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **D1.3 — API discovery** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **D1.4 — инвентарь технологий и зависимостей** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -44,7 +44,8 @@
 - D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
 - D1.2a (`lib/crawl.js`): same-origin краулер с `robots.txt` (группы User-agent, Allow/Disallow, wildcard/`$`), `sitemap.xml` (включая индекс), ограничением глубины/страниц/форм/ссылок; инвентарь страниц, ссылок, форм и query-параметров в `inventory.json` и `summary.crawl`; формы не отправляются, значения полей не сохраняются; пассивные находки `crawl` для пароля в GET-форме (medium) и HTTP-action со страницы HTTPS (high); флаги `--no-crawl`, `--crawl-depth`, `--crawl-pages`.
 - D1.2b (`lib/crawl.js`, `web_scanner.js`): внешние JS всех crawled-страниц в `inventory.scripts`, inline-скрипты через callback (не сохраняются в инвентарь), JS-OSINT сканирует скрипты/инлайн-блоки со всех страниц; `extractJsEndpoints` находит same-origin пути из fetch/axios/jQuery/XHR, url-свойств и шаблонов (`:id`, `${id}`), дедуплицирует их и сохраняет в `summary.jsEndpoints`; секция «JS endpoints» в отчёте; лимит `crawl.maxScripts`.
-- Тесты `node:test` (119 шт.), включая интеграционный прогон auth-ролей, краулера и JS-endpoint'ов на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- D1.3 (`lib/api.js`): поиск OpenAPI/Swagger JSON-схем (метаданные, серверы, security-схемы, пути/методы/параметры с раскрытием локальных `$ref`), GraphQL introspection read-only GET-запросом (query/mutation-поля и типы), проверка типовых API-путей и same-origin endpoint'ов из JS/краулера через `OPTIONS` (заголовок `Allow`) и `GET`; соблюдение `robots.txt`, лимиты кандидатов/размера схемы; `summary.api` + `api.json`; пассивные находки `api` (публичная OpenAPI-схема, включённый introspection); флаги `--no-api`, `--api-candidates`, конфиг `api`.
+- Тесты `node:test` (129 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов и API discovery на локальном OpenAPI/GraphQL стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -72,6 +73,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/http.js` — createHttpClient: scope, auth только по strict TLS, rate limit, timeout, лимит тела, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
 - `lib/crawl.js` — crawlSite, extractLinks/extractForms/extractScripts/extractJsEndpoints, robots/sitemap, buildCrawlFindings.
+- `lib/api.js` — discoverApi, parseOpenApiSpec, buildApiCandidates, buildApiFindings (OpenAPI/GraphQL/endpoint'ы).
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
@@ -87,11 +89,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **D1.3** — API discovery.
-2. **D1.4** — инвентарь технологий и зависимостей.
-3. **D1.5** — хранилище инвентаря.
+1. **D1.4** — инвентарь технологий и зависимостей.
+2. **D1.5** — хранилище инвентаря.
+3. **C2.1** — фреймворк проверок.
 
 ## Журнал сессий
+
+### 2026-12-09 (D1.3)
+
+- Задача: D1.3 — API discovery.
+- Статус: done.
+- Изменено: `lib/api.js` (новый: `parseOpenApiSpec`, `buildApiCandidates`, `discoverApi`, `buildApiFindings`, `DEFAULT_API`), `web_scanner.js` (этап 7, `fetchApiPage`, `summary.api`, `api.json`, категория `api`), `lib/config.js` / `config.json` (`api`, `--no-api`, `--api-candidates`), `lib/report.js` (секция «API discovery»), `README.md`, `tests/api.test.js` (новый), `tests/config.test.js`, `tests/report.test.js`, `tests/smoke.test.js`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 129/129; `node --check` — без ошибок.
+- Следующий шаг: **D1.4 — инвентарь технологий и зависимостей**.
+- Блокеры: нет.
+- Примечание: API discovery пассивен (GET/HEAD/OPTIONS, introspection — read-only GET); YAML-спеки не парсятся, сохраняется только JSON; endpoint'ы проверяются на доступность, но не атакуются; при отключённом краулере robots не соблюдается (нет данных), поэтому `api.respectRobots` действует только вместе с `crawl.enabled`.
 
 ### 2026-12-08 (D1.2b)
 

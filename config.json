@@ -42,6 +42,14 @@
     "maxSitemapUrls": 200,
     "respectRobots": true
   },
+  "api": {
+    "enabled": true,
+    "maxCandidates": 40,
+    "maxSpecBytes": 2097152,
+    "maxSpecPaths": 300,
+    "introspectGraphql": true,
+    "respectRobots": true
+  },
   "output": {
     "formats": ["html"],
     "baseline": ""

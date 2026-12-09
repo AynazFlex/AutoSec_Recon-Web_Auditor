@@ -173,6 +173,52 @@ test(
                 return;
             }
 
+            if (req.url === "/openapi.json") {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        openapi: "3.0.3",
+                        info: { title: "Smoke API", version: "1.0" },
+                        servers: [{ url: `http://${req.headers.host}` }],
+                        paths: {
+                            "/api/v1/users": { get: {}, post: {} },
+                        },
+                    })
+                );
+                return;
+            }
+
+            if (req.url.startsWith("/graphql")) {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        data: {
+                            __schema: {
+                                queryType: {
+                                    name: "Query",
+                                    fields: [{ name: "user", args: [] }],
+                                },
+                                mutationType: null,
+                                subscriptionType: null,
+                                types: [{ name: "User", kind: "OBJECT" }],
+                            },
+                        },
+                    })
+                );
+                return;
+            }
+
+            if (req.url.startsWith("/api/v1/users")) {
+                if (req.method === "OPTIONS") {
+                    res.writeHead(204, { Allow: "GET, POST" });
+                    res.end();
+                    return;
+                }
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ users: [] }));
+                return;
+            }
+
             res.writeHead(404, { "Content-Type": "text/plain" });
             res.end("not found");
         });
@@ -307,6 +353,37 @@ test(
                 "внешние endpoint'ы не должны попадать в инвентарь"
             );
 
+            assert.ok(summary.api, "API discovery должен сохранить инвентарь");
+            assert.equal(summary.api.openapi.length, 1);
+            assert.equal(summary.api.openapi[0].title, "Smoke API");
+            assert.ok(
+                summary.api.graphql.some(
+                    (endpoint) => endpoint.introspection === true
+                ),
+                "GraphQL introspection должен быть обнаружен"
+            );
+            assert.ok(
+                summary.api.endpoints.some(
+                    (endpoint) =>
+                        endpoint.methods.includes("GET") &&
+                        endpoint.methods.includes("POST")
+                ),
+                "OPTIONS должен вернуть разрешённые методы"
+            );
+            assert.ok(
+                summary.findings.some(
+                    (finding) => finding.category === "api"
+                ),
+                "публичная OpenAPI-схема должна дать находку"
+            );
+            const apiPath = path.join(scanRoot, runDir, "api.json");
+            assert.ok(fs.existsSync(apiPath));
+            const apiInventory = JSON.parse(
+                fs.readFileSync(apiPath, "utf-8")
+            );
+            assert.equal(apiInventory.schemaVersion, "1.0");
+            assert.equal(apiInventory.stats.specsFound, 1);
+
             const jsonPath = path.join(scanRoot, runDir, "findings.json");
             const sarifPath = path.join(scanRoot, runDir, "findings.sarif");
             assert.ok(fs.existsSync(jsonPath));
@@ -340,6 +417,8 @@ test(
             assert.ok(report.includes("TLS по хостам"));
             assert.ok(report.includes("Динамика с прошлого прогона"));
             assert.ok(report.includes("Краулер: страницы, формы и параметры"));
+            assert.ok(report.includes("API discovery"));
+            assert.ok(report.includes("OpenAPI / Swagger"));
             assert.ok(report.includes("JS endpoints"));
             assert.ok(report.includes("/api/v1/users?page=1&amp;limit=20"));
             assert.ok(report.includes("smoke.local"));
