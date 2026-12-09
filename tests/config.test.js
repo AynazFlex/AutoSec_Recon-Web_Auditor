@@ -266,6 +266,32 @@ test("CLI настраивает инвентарь технологий", () =>
     assert.equal(DEFAULT_CONFIG.inventory.maxChunks, 200);
 });
 
+test("CLI настраивает фреймворк проверок", () => {
+    const defaults = loadConfig(missingConfig);
+
+    assert.equal(defaults.checks.enabled, true);
+    assert.deepEqual(defaults.checks.selected, []);
+    assert.equal(defaults.checks.dryRun, false);
+    assert.equal(defaults.checks.active, false);
+    assert.equal(defaults.checks.maxRequestsPerCheck, 20);
+    assert.equal(defaults.checks.timeoutMs, 15000);
+
+    const config = loadConfig({
+        ...missingConfig,
+        check: ["http.security-txt,test.one", "test.two"],
+        "dry-run": true,
+        active: true,
+    });
+
+    assert.deepEqual(config.checks.selected, [
+        "http.security-txt",
+        "test.one",
+        "test.two",
+    ]);
+    assert.equal(config.checks.dryRun, true);
+    assert.equal(config.checks.active, true);
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));

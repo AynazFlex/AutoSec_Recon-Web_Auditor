@@ -35,6 +35,10 @@ import {
     buildUnifiedInventory,
     validateInventory,
 } from "./lib/inventory.js";
+import {
+    createDefaultCheckRegistry,
+    runChecks,
+} from "./lib/checks/index.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
 import {
@@ -116,6 +120,7 @@ let scanSummary = {
     crawl: null,
     api: null,
     tech: null,
+    checks: null,
     findings: [],
     diff: null,
 };
@@ -139,7 +144,7 @@ if (!Array.isArray(scanSummary.findings)) scanSummary.findings = [];
 if (!Array.isArray(scanSummary.liveHosts)) scanSummary.liveHosts = [];
 
 // Повторный запуск веб-аудита не должен дублировать его собственные находки.
-const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl", "api", "inventory"]);
+const WEB_CATEGORIES = new Set(["headers", "tls", "fuzz", "js", "auth", "crawl", "api", "inventory", "checks"]);
 scanSummary.findings = scanSummary.findings.filter(
     (finding) => !WEB_CATEGORIES.has(finding.category)
 );
@@ -1038,10 +1043,68 @@ function writeUnifiedInventory(baseUrl) {
                 `JS-endpoint'ов ${inventory.stats.jsEndpoints}, ` +
                 `API ${inventory.stats.apiEndpoints}\x1b[0m`
         );
+        return inventory;
     } catch (err) {
         logLine(`[inventory] ${err.message}`);
         console.warn(
             `\x1b[33m[!] Не удалось сохранить единый inventory.json: ${err.message}\x1b[0m`
+        );
+        return null;
+    }
+}
+
+/**
+ * C2.1: этап проверок. Реестр и runner изолируют ошибки и лимиты;
+ * `--dry-run` не делает запросов, `--active` разрешает активные проверки.
+ */
+async function runSecurityChecks(baseUrl, inventory) {
+    console.log(`\n\x1b[34m--- ЭТАП 9: Проверки ---\x1b[0m`);
+
+    scanSummary.checks = null;
+
+    if (!config.checks.enabled) {
+        console.log("  \x1b[36m[*] Проверки отключены (checks.enabled=false)\x1b[0m");
+        return;
+    }
+
+    try {
+        const result = await runChecks({
+            registry: createDefaultCheckRegistry(),
+            httpClient,
+            baseUrl,
+            selected: config.checks.selected,
+            active: config.checks.active,
+            dryRun: config.checks.dryRun,
+            maxRequestsPerCheck: config.checks.maxRequestsPerCheck,
+            rate: config.checks.rate,
+            burst: config.checks.burst,
+            timeoutMs: config.checks.timeoutMs,
+            inventory,
+        });
+
+        scanSummary.checks = result;
+
+        fs.writeFileSync(
+            path.join(RUN_DIR, "checks.json"),
+            JSON.stringify(result, null, 2),
+            "utf-8"
+        );
+
+        for (const checkResult of result.results) {
+            for (const finding of checkResult.findings) add(finding);
+        }
+
+        const { stats } = result;
+        console.log(
+            `  \x1b[36m[*] Проверок: ${stats.checks}, выполнено: ${stats.completed}, ` +
+                `пропущено: ${stats.skipped}, dry-run: ${stats.dryRun}, ` +
+                `ошибок: ${stats.errors}, запросов: ${stats.requests}, ` +
+                `находок: ${stats.findings}\x1b[0m`
+        );
+    } catch (err) {
+        logLine(`[checks] ${err.message}`);
+        console.warn(
+            `\x1b[33m[!] Этап проверок завершился с ошибкой: ${err.message}\x1b[0m`
         );
     }
 }
@@ -1097,7 +1160,8 @@ async function main() {
     await extractAndScanJs(baseUrl);
     await discoverApiContent(baseUrl);
     await collectTechInventory(baseUrl);
-    writeUnifiedInventory(baseUrl);
+    const unifiedInventory = writeUnifiedInventory(baseUrl);
+    await runSecurityChecks(baseUrl, unifiedInventory);
 
     scanSummary.diff = compareWithPreviousRun();
     if (scanSummary.diff) {

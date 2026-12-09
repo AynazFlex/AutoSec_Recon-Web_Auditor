@@ -252,6 +252,14 @@ test(
                 return;
             }
 
+            if (req.url === "/.well-known/security.txt") {
+                res.writeHead(200, { "Content-Type": "text/plain" });
+                res.end(
+                    "Contact: mailto:security@smoke.local\nExpires: 2027-01-01T00:00:00Z\n"
+                );
+                return;
+            }
+
             res.writeHead(404, { "Content-Type": "text/plain" });
             res.end("not found");
         });
@@ -479,6 +487,36 @@ test(
                 ),
                 "JS-чанк должен попасть в инвентарь"
             );
+
+            assert.ok(summary.checks, "этап проверок должен сохранить результат");
+            assert.ok(
+                summary.checks.stats.completed >= 1,
+                "встроенная проверка должна выполниться"
+            );
+            assert.ok(
+                summary.checks.results.some(
+                    (result) =>
+                        result.id === "http.security-txt" &&
+                        result.evidence.some(
+                            (entry) =>
+                                entry.url ===
+                                `${baseUrl}/.well-known/security.txt`
+                        )
+                ),
+                "evidence проверки должен содержать запрос"
+            );
+            assert.ok(
+                summary.findings.some(
+                    (finding) => finding.category === "checks"
+                ),
+                "security.txt должен дать находку checks"
+            );
+            const checksPath = path.join(scanRoot, runDir, "checks.json");
+            assert.ok(fs.existsSync(checksPath));
+            const checksFile = JSON.parse(
+                fs.readFileSync(checksPath, "utf-8")
+            );
+            assert.equal(checksFile.schemaVersion, "1.0");
 
             const jsonPath = path.join(scanRoot, runDir, "findings.json");
             const sarifPath = path.join(scanRoot, runDir, "findings.sarif");

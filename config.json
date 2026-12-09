@@ -60,6 +60,16 @@
     "maxManifests": 5,
     "maxChunks": 200
   },
+  "checks": {
+    "enabled": true,
+    "selected": [],
+    "dryRun": false,
+    "active": false,
+    "maxRequestsPerCheck": 20,
+    "rate": 5,
+    "burst": 5,
+    "timeoutMs": 15000
+  },
   "output": {
     "formats": ["html"],
     "baseline": ""

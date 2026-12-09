@@ -33,6 +33,7 @@
 * **API discovery**: Поиск OpenAPI/Swagger-схем, GraphQL introspection (read-only GET), проверка типовых API-путей и endpoint'ов из JS/краулера через `OPTIONS`/`GET`; сохранение схемы, методов и параметров в `api.json`.
 * **Инвентарь технологий**: Версии nginx/Apache/Node.js/PHP/WordPress/Next.js и других компонентов из заголовков, cookie и HTML; JS-чанки, Next.js build data и манифесты; офлайн-кэш CVE/OSV с точным сопоставлением версий и `npm audit` для локального проекта (`tech.json`).
 * **Единый инвентарь**: `inventory.json` объединяет URL-индекс, параметры, формы, ссылки, JS-endpoint'ы, API discovery и технологии; структура описана JSON Schema (`INVENTORY_SCHEMA`) и проверяется при записи.
+* **Фреймворк проверок**: Реестр пассивных и активных проверок, выбор через `--check`, `--dry-run` и `--active`; evidence capture с редактированием секретных заголовков, лимит запросов на проверку и общий rate limit.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -198,6 +199,16 @@ npm run check
     "maxManifests": 5,
     "maxChunks": 200
   },
+  "checks": {
+    "enabled": true,
+    "selected": [],
+    "dryRun": false,
+    "active": false,
+    "maxRequestsPerCheck": 20,
+    "rate": 5,
+    "burst": 5,
+    "timeoutMs": 15000
+  },
   "output": { "formats": ["html"], "baseline": "" }
 }
 ```
@@ -236,13 +247,20 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --project ../target-app
 ./run.sh example.com --project ../target-app --no-npm-audit
 ./run.sh example.com --no-inventory
+
+# Проверки: только выбранные, dry-run без запросов или активный режим
+./run.sh example.com --check http.security-txt
+./run.sh example.com --check http.security-txt,headers.csp --dry-run
+./run.sh example.com --active
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--check`, `--dry-run`, `--active`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
 `--baseline <path>` фильтрует известные находки в JSON/SARIF-экспорте и управляет кодом возврата: если файла нет, он создаётся из текущего прогона; если есть — новые `critical`/`high` дают код `1` (для CI), а известные находки не считаются регрессией. `summary.json` и HTML-отчёт всегда содержат полный список находок.
+
+`--check <ids>` запускает только перечисленные проверки (через запятую), `--dry-run` показывает выбранные проверки без единого запроса, `--active` разрешает проверки с `active: true`. Пассивные проверки выполняются по умолчанию; результат и evidence сохраняются в `checks.json`, секретные заголовки (`Authorization`, `Cookie`) в evidence не попадают.
 
 Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTP-клиент использует strict TLS; для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`), а не CLI: аргументы командной строки видны в списке процессов.
 
@@ -270,6 +288,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 * CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
 * Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки. JS-endpoint'ы извлекаются из уже загруженных скриптов и не вызываются.
 * API discovery пассивен: использует только `GET`/`HEAD`/`OPTIONS`, GraphQL introspection — read-only GET-запрос; найденные endpoint'ы не атакуются и значения параметров не подставляются.
+* Фреймворк проверок C2.1 выполняет только пассивную `http.security-txt`; активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков.
 * Инвентарь технологий не выдумывает CVE: находки появляются только при точном совпадении имени и версии/диапазона с офлайн-кэшем OSV/CVE, который передаётся через `--advisories`. `npm audit` выполняется только для явно указанного локального проекта (`--project`) и требует доступа к npm registry или кэшу.
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
@@ -306,6 +325,7 @@ scans/
         ├── inventory.json                # Единый инвентарь: URL, параметры, формы, JS-endpoint'ы, API, технологии
         ├── api.json                      # API discovery: OpenAPI/GraphQL, методы и endpoint'ы
         ├── tech.json                     # Технологии, JS-чанки, манифесты, advisories, npm audit
+        ├── checks.json                   # Результаты проверок и evidence
         ├── diff.json                     # Новые/исчезнувшие/сохранившиеся находки
         ├── findings.json                 # Стабильный JSON-экспорт (--format json)
         ├── findings.sarif                # SARIF 2.1.0 для CI (--format sarif)
@@ -327,7 +347,8 @@ scans/
 │   ├── findings.js     # Классификация находок по заголовкам и ffuf
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
-│   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit
+│   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
+│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
 │   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI

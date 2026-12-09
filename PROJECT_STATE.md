@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий) и D1.5 (единое хранилище инвентаря) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря) и C2.1 (фреймворк проверок) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.1 — фреймворк проверок** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **C2.2 — пассивные клиентские проверки** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -47,7 +47,8 @@
 - D1.3 (`lib/api.js`): поиск OpenAPI/Swagger JSON-схем (метаданные, серверы, security-схемы, пути/методы/параметры с раскрытием локальных `$ref`), GraphQL introspection read-only GET-запросом (query/mutation-поля и типы), проверка типовых API-путей и same-origin endpoint'ов из JS/краулера через `OPTIONS` (заголовок `Allow`) и `GET`; соблюдение `robots.txt`, лимиты кандидатов/размера схемы; `summary.api` + `api.json`; пассивные находки `api` (публичная OpenAPI-схема, включённый introspection); флаги `--no-api`, `--api-candidates`, конфиг `api`.
 - D1.4 (`lib/inventory.js`): компоненты и версии из `Server`/`X-Powered-By`/`X-Generator`/cookie/meta generator/HTML (nginx, Apache, Node.js, PHP, WordPress, Next.js, Angular и др.); `__NEXT_DATA__` без runtimeConfig/props; JS-чанки из script/preload/краулера и Next.js/asset/PWA-манифестов; офлайн-кэш OSV/CVE с точным сопоставлением версий и псевдонимов пакетов (без выдуманных CVE); опциональный `npm audit` локального проекта (`--project`); `summary.tech` + `tech.json`; находки `inventory`; флаги `--no-inventory`, `--project`, `--advisories`, `--no-npm-audit`, конфиг `inventory`.
 - D1.5 (`lib/inventory.js`, `web_scanner.js`): единый `inventory.json` (`buildUnifiedInventory`) с URL-индексом (`urls`), параметрами, формами, ссылками, страницами, скриптами, JS-endpoint'ами, секцией `api` (OpenAPI/GraphQL/endpoint'ы) и `technologies` (компоненты/чанки/манифесты/advisories/npm); JSON Schema `INVENTORY_SCHEMA` и структурный `validateInventory`; запись после всех этапов discovery, старые ключи краулера сохранены для совместимости.
-- Тесты `node:test` (146 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий и единого `inventory.json` на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.1 (`lib/checks/index.js`, `web_scanner.js`, `lib/config.js`): реестр проверок (`createCheckRegistry`), runner (`runChecks`) с выбором `--check`, `--dry-run`, `--active`, evidence capture с редактированием `Authorization`/`Cookie`/`Set-Cookie` и обрезкой тела, лимит `maxRequestsPerCheck`, общий rate limit и таймаут на проверку; встроенная пассивная проверка `http.security-txt`; `summary.checks` + `checks.json`; категория `checks`; конфиг `checks` и флаги `--check`, `--dry-run`, `--active`.
+- Тесты `node:test` (155 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json` и фреймворка проверок на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -77,6 +78,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/crawl.js` — crawlSite, extractLinks/extractForms/extractScripts/extractJsEndpoints, robots/sitemap, buildCrawlFindings.
 - `lib/api.js` — discoverApi, parseOpenApiSpec, buildApiCandidates, buildApiFindings (OpenAPI/GraphQL/endpoint'ы).
 - `lib/inventory.js` — detectTechnologies, extractNextData/extractChunkPaths, matchAdvisories, parseNpmAuditOutput, buildInventory/buildInventoryFindings; buildUnifiedInventory/validateInventory и INVENTORY_SCHEMA (единый inventory.json).
+- `lib/checks/index.js` — createCheckRegistry, runChecks, evidence capture, лимиты и встроенная проверка `http.security-txt`.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
@@ -92,11 +94,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.1** — фреймворк проверок.
-2. **C2.2** — пассивные клиентские проверки.
-3. **C2.3** — инъекции (safe mode).
+1. **C2.2** — пассивные клиентские проверки.
+2. **C2.3** — инъекции (safe mode).
+3. **C2.4** — контроль доступа.
 
 ## Журнал сессий
+
+### 2026-12-09 (C2.1)
+
+- Задача: C2.1 — фреймворк проверок.
+- Статус: done.
+- Изменено: `lib/checks/index.js` (новый: реестр, `runChecks`, evidence collector, `CheckLimitError`/`CheckTimeoutError`/`UnknownCheckError`, встроенная проверка `http.security-txt`, `DEFAULT_CHECKS`), `lib/config.js` / `config.json` (`checks`, `--check`, `--dry-run`, `--active`), `web_scanner.js` (этап 9, `summary.checks`, `checks.json`, категория `checks`, передача единого инвентаря в контекст), `lib/report.js` (категория «Проверки»), `README.md`, `tests/checks.test.js` (новый), `tests/config.test.js`, `tests/smoke.test.js`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 155/155; `node --check` — без ошибок.
+- Следующий шаг: **C2.2 — пассивные клиентские проверки**.
+- Блокеры: нет.
+- Примечание: `--active` только разрешает активные проверки; HTTP-клиент в safe mode по-прежнему пропускает лишь `GET`/`HEAD`/`OPTIONS`, поэтому будущие активные проверки должны явно менять `safeMode`/`allowedMethods` в своих запросах. Evidence не содержит `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`; тело обрезается (`checks.maxRequestsPerCheck`, evidence body — 4 КБ). `checks.enabled=false` отключает этап, `--check` с неизвестным id даёт ошибку этапа.
 
 ### 2026-12-09 (D1.5)
 
