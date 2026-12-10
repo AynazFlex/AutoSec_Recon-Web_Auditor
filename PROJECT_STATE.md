@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF) и C2.4 (контроль доступа) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа) и C2.5 (аутентификация и сессии) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.5 — аутентификация и сессии** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **C2.6 — загрузка файлов и race conditions** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -53,7 +53,8 @@
 - C2.3b (`lib/checks/sqli.js`): активные `sqli.error` и `sqli.time`, требуют `--active`; берут query-параметры из inventory, делают только GET. Error-based ищет специфичные сигнатуры SQL-ошибок (MySQL/PostgreSQL/MSSQL/Oracle/SQLite/JDBC/ODBC) и подтверждает повторным запросом; baseline с уже имеющейся SQL-ошибкой пропускается. Time-based подставляет `SLEEP(2)`/`pg_sleep(2)`/`WAITFOR DELAY` и подтверждает задержку ≥1 с относительно baseline повторным запросом. Ограничения кандидатов и `checks.maxRequestsPerCheck` соблюдаются; evidence содержит request/response и фрагмент ошибки/тайминги.
 - C2.3c (`lib/checks/lfi.js`, `lib/checks/ssrf.js`): активные `lfi.traversal` и `ssrf.oob`, требуют `--active`, только GET. LFI подставляет относительные/абсолютные traversal-payload'ы в query-параметры из inventory (приоритет файловым именам), ищет сигнатуры `/etc/passwd`/`win.ini`/`boot.ini`, пропускает baseline с уже имеющейся сигнатурой и подтверждает находку повтором. SSRF поднимает локальный HTTP-listener (`127.0.0.1`, случайный порт), подставляет его URL с уникальным токеном в URL-подобные параметры и создаёт находку только по фактическому входящему callback; listener отвечает `204`, наружу по умолчанию не ходит. `checks.ssrf` (`listenHost`, `callbackBase`, `port`, `waitMs`) позволяет явно направить callback на доступный цели адрес.
 - C2.4 (`lib/checks/access-control.js`): `access.forced-browsing` (гостевой GET чувствительных путей из robots/inventory, пропуск login-страниц), `access.idor` (сравнение профилей на URL с ID объекта, инверсия доступа + info-находки роль-матрицы, только статусы/длины тел в evidence), `access.methods` (только `OPTIONS`: TRACE/TRACK и неожиданные PUT/PATCH/DELETE относительно inventory), `access.mass-assignment` (пассивно: привилегированные поля `role`/`isAdmin`/`ownerId`/`balance` и т.п. в write-формах и endpoint'ах). `runChecks` пробрасывает `profiles` (`{name, authenticated}`) из `web_scanner.js`; для гостевых проверок нужен профиль `guest: {}`.
-- Тесты `node:test` (190 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback и контроля доступа на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.5 (`lib/checks/auth.js`): `auth.jwt` (пассивно собирает JWT из Set-Cookie, тела базовой страницы и URL-параметров inventory; `alg:none`, отсутствие подписи, missing/expired `exp`, будущие `nbf`/`iat`; значения токенов не сохраняются), `auth.session` (токены сессии в query-параметрах, широкий `Domain` у session-cookie, info-чек-лист ручной проверки session fixation/logout/MFA; cookie-флаги остаются в `cookies.flags`), `auth.default-creds` (двойной opt-in: `--active` + `checks.auth.defaultCreds=true`, ручной список пар, отдельный HTTP-клиент только с `POST`, `maxAttempts`/`delayMs`, пароли не попадают в evidence). `runChecks` получил опциональный `writeClient` и `context.requestWrite`; `createDefaultCheckRegistry` принимает `options.auth`.
+- Тесты `node:test` (201 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа и JWT/сессий на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -94,6 +95,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/checks/lfi.js` — активная path traversal/LFI-проверка (требует `--active`).
 - `lib/checks/ssrf.js` — активная SSRF-проверка с локальным OOB-listener'ом (требует `--active`).
 - `lib/checks/access-control.js` — forced browsing, IDOR/BOLA + роль-матрица, method surface и mass assignment.
+- `lib/checks/auth.js` — JWT (alg/exp/подпись), сессии/токены в URL, широкий Domain cookie и opt-in default-creds.
 - `lib/checks/helpers.js` — разбор заголовков/cookie/CSP, сбор query-кандидатов и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
@@ -110,11 +112,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.5** — аутентификация и сессии.
-2. **C2.6** — загрузка файлов и race conditions.
-3. **C2.7** — зависимости и CVE.
+1. **C2.6** — загрузка файлов и race conditions.
+2. **C2.7** — зависимости и CVE.
+3. **R3.1** — evidence и redaction.
 
 ## Журнал сессий
+
+### 2026-12-10 (C2.5)
+
+- Задача: C2.5 — аутентификация и сессии.
+- Статус: done.
+- Изменено: `lib/checks/auth.js` (новый: `auth.jwt`, `auth.session`, `createDefaultCredsCheck`/`auth.default-creds`, `decodeJwt`, `jwtIssues`, `normalizeCredentialList`), `lib/checks/index.js` (`DEFAULT_CHECKS.auth`, регистрация проверок, `writeClient` + `context.requestWrite`, `options.auth` в реестре), `lib/checks/helpers.js` (`isSessionCookieName`, `domainValue` в `parseSetCookies`), `lib/checks/cookies.js` (общий `isSessionCookieName`), `lib/config.js` / `config.json` (`checks.auth` и валидация credentials), `web_scanner.js` (отдельный POST-клиент только при `defaultCreds`, `writeClient` в `runChecks`), `tests/checks-auth.test.js` (новый), `tests/checks.test.js`, `tests/config.test.js`, `tests/smoke.test.js` (JWT-cookie и auth-проверки на стенде), `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 201/201; `node --check` — без ошибок.
+- Следующий шаг: **C2.6 — загрузка файлов и race conditions**.
+- Блокеры: нет.
+- Примечание: `auth.jwt` и `auth.session` пассивные и делают только GET; токены/cookie-значения в evidence не попадают. `auth.default-creds` выключена по умолчанию и требует одновременно `--active` и `checks.auth.defaultCreds=true`; пары задаются вручную, встроенных паролей нет. Для неё `web_scanner.js` создаёт отдельный клиент, которому разрешён только `POST`, с общим scope/rate limit; число попыток ограничено `maxAttempts`, между ними пауза `delayMs`. Session fixation/logout/MFA автоматически не проверяются — в отчёт добавляется info-находка с ручным чек-листом. Cookie-флаги остаются за `cookies.flags`.
 
 ### 2026-12-10 (C2.4)
 

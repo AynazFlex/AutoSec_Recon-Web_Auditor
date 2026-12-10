@@ -40,6 +40,7 @@
 * **Path traversal/LFI (active)**: Подстановка относительных и абсолютных traversal-payload'ов в query-параметры из инвентаря, проверка сигнатур `/etc/passwd` и `win.ini` относительно baseline и подтверждение повторным запросом; только `GET`, требует `--active`.
 * **SSRF (active, OOB)**: Подстановка URL локального OOB-listener'а с уникальным токеном в query-параметры из инвентаря; находка создаётся только по фактическому callback от целевого сервера. По умолчанию listener слушает `127.0.0.1`, внешние адреса — явный opt-in через `checks.ssrf`.
 * **Контроль доступа (active/passive)**: `access.forced-browsing` проверяет чувствительные пути из `robots.txt`/inventory под гостевым профилем, `access.idor` сравнивает ответы ролей на URL с идентификаторами объектов и строит роль-матрицу, `access.methods` через `OPTIONS` ищет TRACE/TRACK и неожиданные state-changing методы, `access.mass-assignment` пассивно ищет привилегированные поля в write-формах и endpoint'ах. Изменяющие запросы не отправляются.
+* **Аутентификация и сессии**: `auth.jwt` пассивно собирает JWT из cookie/ответа/URL и проверяет `alg:none`, отсутствие подписи и `exp`; `auth.session` ищет токены в query-параметрах, слишком широкий `Domain` у session-cookie и добавляет info-чек-лист ручной проверки session fixation/logout/MFA; `auth.default-creds` — активная проверка паролей по умолчанию с двойным opt-in (`--active` + `checks.auth.defaultCreds=true`), лимитом попыток и паузой. Значения токенов, cookie и паролей не сохраняются.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -213,7 +214,13 @@ npm run check
     "maxRequestsPerCheck": 20,
     "rate": 5,
     "burst": 5,
-    "timeoutMs": 15000
+    "timeoutMs": 15000,
+    "auth": {
+      "defaultCreds": false,
+      "maxAttempts": 3,
+      "delayMs": 1000,
+      "credentials": []
+    }
   },
   "output": { "formats": ["html"], "baseline": "" }
 }
@@ -264,6 +271,7 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --active --check lfi.traversal,ssrf.oob
 ./run.sh example.com --check access.mass-assignment
 ./run.sh example.com --active --check access.forced-browsing,access.idor,access.methods
+./run.sh example.com --active --check auth.jwt,auth.session
 ./run.sh example.com --active
 ```
 
@@ -307,6 +315,23 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 
 Для `access.forced-browsing` нужен неаутентифицированный профиль (обычно `guest: {}`), а для `access.idor` — минимум два профиля. Если гостевого профиля нет, forced browsing пропускается с заметкой в `checks.json`; роль-матрица строится по доступным профилям. Проверки не отправляют POST/PUT/PATCH/DELETE: method surface читается через `OPTIONS`, mass assignment анализируется только по inventory. Ответы ролей сравниваются по статусу и длине тела, содержимое объектов в evidence не сохраняется.
 
+Проверка `auth.default-creds` — единственное место, где сканер может отправить POST. Она выключена по умолчанию и требует одновременно `--active` и `checks.auth.defaultCreds: true`; пары задаются вручную в `credentials`, встроенных паролей нет. Для неё создаётся отдельный HTTP-клиент, которому разрешён только `POST`, действуют общий scope/rate limit и `maxAttempts` с паузой `delayMs`. Пароли не попадают в `checks.json`, evidence, отчёт или логи.
+
+```json
+"checks": {
+  "auth": {
+    "defaultCreds": true,
+    "maxAttempts": 3,
+    "delayMs": 1000,
+    "credentials": [
+      { "username": "admin", "password": "<пароль-из-документации>" }
+    ]
+  }
+}
+```
+
+`auth.jwt` делает один GET базовой страницы и разбирает JWT из `Set-Cookie`, тела ответа и query-параметров inventory. Находки: `alg:none`, отсутствие подписи, отсутствующий/истёкший `exp`, `nbf`/`iat` в будущем. Сам токен в evidence не сохраняется. `auth.session` ищет session-токены в URL и широкий `Domain` у session-cookie, а при наличии login-формы добавляет info-находку с чек-листом ручной проверки session fixation, logout, таймаутов и MFA. Cookie-флаги по-прежнему проверяет `cookies.flags` (C2.2).
+
 ### Коды возврата
 
 * `0` — все этапы выполнены;
@@ -317,7 +342,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 * CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
 * Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки. JS-endpoint'ы извлекаются из уже загруженных скриптов и не вызываются.
 * API discovery пассивен: использует только `GET`/`HEAD`/`OPTIONS`, GraphQL introspection — read-only GET-запрос; найденные endpoint'ы не атакуются и значения параметров не подставляются.
-* Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. C2.3b добавляет `sqli.error` (сигнатуры SQL-ошибок, которых не было в baseline, с повтором) и `sqli.time` (`SLEEP`/`pg_sleep`/`WAITFOR` с подтверждением задержки); time-based может замедлить скан на несколько секунд. C2.3c добавляет `lfi.traversal` (traversal-payload'ы и сигнатуры `/etc/passwd`/`win.ini` с повтором) и `ssrf.oob` (локальный OOB-listener и подтверждение по фактическому callback); SSRF по умолчанию не выходит в интернет, но при `callbackBase`/`listenHost` на внешний адрес listener становится доступен из сети — это явный opt-in. C2.4 добавляет контроль доступа: `access.forced-browsing` (гостевой GET чувствительных путей), `access.idor` (сравнение ролей на object URL и роль-матрица), `access.methods` (только `OPTIONS`, без изменяющих запросов) и пассивный `access.mass-assignment`; для гостевых проверок нужен `guest`-профиль. Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
+* Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. C2.3b добавляет `sqli.error` (сигнатуры SQL-ошибок, которых не было в baseline, с повтором) и `sqli.time` (`SLEEP`/`pg_sleep`/`WAITFOR` с подтверждением задержки); time-based может замедлить скан на несколько секунд. C2.3c добавляет `lfi.traversal` (traversal-payload'ы и сигнатуры `/etc/passwd`/`win.ini` с повтором) и `ssrf.oob` (локальный OOB-listener и подтверждение по фактическому callback); SSRF по умолчанию не выходит в интернет, но при `callbackBase`/`listenHost` на внешний адрес listener становится доступен из сети — это явный opt-in. C2.4 добавляет контроль доступа: `access.forced-browsing` (гостевой GET чувствительных путей), `access.idor` (сравнение ролей на object URL и роль-матрица), `access.methods` (только `OPTIONS`, без изменяющих запросов) и пассивный `access.mass-assignment`; для гостевых проверок нужен `guest`-профиль. C2.5 добавляет `auth.jwt` (alg:none/подпись/exp без сохранения токена), `auth.session` (токены в URL, широкий Domain cookie и ручной чек-лист по session fixation/logout/MFA) и opt-in `auth.default-creds` (только POST, отдельный клиент, `maxAttempts`/`delayMs`, без сохранения пароля). Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
 * Инвентарь технологий не выдумывает CVE: находки появляются только при точном совпадении имени и версии/диапазона с офлайн-кэшем OSV/CVE, который передаётся через `--advisories`. `npm audit` выполняется только для явно указанного локального проекта (`--project`) и требует доступа к npm registry или кэшу.
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
@@ -377,7 +402,7 @@ scans/
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
 │   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
-│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2, XSS и SQLi
+│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2-C2.5
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
 │   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI

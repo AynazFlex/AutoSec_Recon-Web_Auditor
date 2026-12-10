@@ -202,7 +202,7 @@ const scope = createScope({ domain: TARGET_DOMAIN, allow: scopeAllow });
 // Единый безопасный клиент: проверка scope на каждый запрос и каждый hop
 // редиректа, учётные данные только в scope, rate limit, timeout, лимит
 // тела ответа и редиректов, safe mode (GET/HEAD/OPTIONS).
-const httpClient = createHttpClient({
+const httpClientOptions = {
     scope,
     auth: AUTH_HEADERS,
     authProfiles: Object.fromEntries(
@@ -219,10 +219,25 @@ const httpClient = createHttpClient({
     maxRedirects: 3,
     maxBodyBytes: config.js.maxBytes,
     rate: 10,
-    safeMode: true,
     tls: AUTH_TLS_MODE,
     allowInsecureAuth: ALLOW_INSECURE_AUTH,
+};
+
+const httpClient = createHttpClient({
+    ...httpClientOptions,
+    safeMode: true,
 });
+
+// C2.5: отдельный клиент только для opt-in проверки default creds.
+// POST разрешён лишь этой проверке; по умолчанию клиента нет.
+const writeHttpClient =
+    config.checks.auth?.defaultCreds === true
+        ? createHttpClient({
+              ...httpClientOptions,
+              safeMode: true,
+              allowedMethods: ["POST"],
+          })
+        : null;
 
 let logStream = null;
 const logLine = (text) => logStream?.write(`${text}\n`);
@@ -1071,8 +1086,10 @@ async function runSecurityChecks(baseUrl, inventory) {
         const result = await runChecks({
             registry: createDefaultCheckRegistry({
                 ssrf: config.checks.ssrf,
+                auth: config.checks.auth,
             }),
             httpClient,
+            writeClient: writeHttpClient,
             baseUrl,
             selected: config.checks.selected,
             active: config.checks.active,

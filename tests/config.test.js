@@ -279,6 +279,10 @@ test("CLI настраивает фреймворк проверок", () => {
     assert.equal(defaults.checks.ssrf.callbackBase, "");
     assert.equal(defaults.checks.ssrf.port, 0);
     assert.equal(defaults.checks.ssrf.waitMs, 1500);
+    assert.equal(defaults.checks.auth.defaultCreds, false);
+    assert.equal(defaults.checks.auth.maxAttempts, 3);
+    assert.equal(defaults.checks.auth.delayMs, 1000);
+    assert.deepEqual(defaults.checks.auth.credentials, []);
 
     const config = loadConfig({
         ...missingConfig,

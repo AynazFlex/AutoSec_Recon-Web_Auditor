@@ -136,7 +136,10 @@ test(
                     "Content-Type": "text/html",
                     Server: "nginx/1.25.3",
                     "X-Powered-By": "PHP/8.2.1",
-                    "Set-Cookie": "sid=cookie-secret; Path=/",
+                    "Set-Cookie": [
+                        "sid=cookie-secret; Path=/",
+                        "token=eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJzbW9rZSJ9.; Path=/",
+                    ],
                 };
                 if (req.headers.origin) {
                     headers["Access-Control-Allow-Origin"] = req.headers.origin;
@@ -657,6 +660,18 @@ test(
                 ),
                 "SSRF на /fetch должен подтвердиться OOB-callback"
             );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.auth.jwt-")
+                ),
+                "JWT с alg:none должен дать находку"
+            );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.auth.manual-review.")
+                ),
+                "login-форма должна добавить ручной чек-лист по сессиям"
+            );
             for (const id of [
                 "headers.csp",
                 "headers.hsts",
@@ -674,6 +689,9 @@ test(
                 "access.idor",
                 "access.methods",
                 "access.mass-assignment",
+                "auth.jwt",
+                "auth.session",
+                "auth.default-creds",
             ]) {
                 assert.ok(
                     summary.checks.results.some(

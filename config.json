@@ -74,6 +74,12 @@
       "callbackBase": "",
       "port": 0,
       "waitMs": 1500
+    },
+    "auth": {
+      "defaultCreds": false,
+      "maxAttempts": 3,
+      "delayMs": 1000,
+      "credentials": []
     }
   },
   "output": {

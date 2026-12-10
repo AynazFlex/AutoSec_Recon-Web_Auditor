@@ -353,6 +353,9 @@ test("встроенная проверка security.txt работает чер
     assert.ok(registry.has("access.idor"));
     assert.ok(registry.has("access.methods"));
     assert.ok(registry.has("access.mass-assignment"));
+    assert.ok(registry.has("auth.jwt"));
+    assert.ok(registry.has("auth.session"));
+    assert.ok(registry.has("auth.default-creds"));
 
     const found = await runChecks({
         registry,
