@@ -349,6 +349,10 @@ test("встроенная проверка security.txt работает чер
     assert.ok(registry.has("sqli.time"));
     assert.ok(registry.has("lfi.traversal"));
     assert.ok(registry.has("ssrf.oob"));
+    assert.ok(registry.has("access.forced-browsing"));
+    assert.ok(registry.has("access.idor"));
+    assert.ok(registry.has("access.methods"));
+    assert.ok(registry.has("access.mass-assignment"));
 
     const found = await runChecks({
         registry,

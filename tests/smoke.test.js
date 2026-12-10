@@ -670,6 +670,10 @@ test(
                 "sqli.time",
                 "lfi.traversal",
                 "ssrf.oob",
+                "access.forced-browsing",
+                "access.idor",
+                "access.methods",
+                "access.mass-assignment",
             ]) {
                 assert.ok(
                     summary.checks.results.some(
