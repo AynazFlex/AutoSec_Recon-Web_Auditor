@@ -1069,7 +1069,9 @@ async function runSecurityChecks(baseUrl, inventory) {
 
     try {
         const result = await runChecks({
-            registry: createDefaultCheckRegistry(),
+            registry: createDefaultCheckRegistry({
+                ssrf: config.checks.ssrf,
+            }),
             httpClient,
             baseUrl,
             selected: config.checks.selected,

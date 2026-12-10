@@ -121,7 +121,7 @@ test(
             rootAuthorization: false,
             rootCookie: false,
         };
-        const server = http.createServer((req, res) => {
+        const server = http.createServer(async (req, res) => {
             if (req.headers.authorization === "Bearer smoke") {
                 seenAuth.authorization = true;
                 if (req.url === "/") seenAuth.rootAuthorization = true;
@@ -162,6 +162,8 @@ test(
                         '<a href="/login?ref=about">Login</a>' +
                         '<a href="/redirect?next=/home">Continue</a>' +
                         '<a href="/echo?q=hello">Echo</a>' +
+                        '<a href="/download?file=notes.txt">Download</a>' +
+                        '<a href="/fetch?url=http%3A%2F%2Fexample.test%2F">Fetch</a>' +
                         '<form action="/settings/profile" method="post">' +
                         '<input name="email" type="email"></form>' +
                         "</body></html>"
@@ -195,6 +197,48 @@ test(
                 res.end(
                     `<html><head><title>Echo</title></head><body><p>${q}</p></body></html>`
                 );
+                return;
+            }
+
+            if (req.url.startsWith("/download")) {
+                const file = new URL(
+                    req.url,
+                    `http://${req.headers.host}`
+                ).searchParams.get("file") || "";
+                if (file.includes("etc/passwd")) {
+                    res.writeHead(200, { "Content-Type": "text/plain" });
+                    res.end(
+                        "root:x:0:0:root:/root:/bin/bash\n" +
+                            "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
+                    );
+                    return;
+                }
+                res.writeHead(200, { "Content-Type": "text/plain" });
+                res.end("download notes");
+                return;
+            }
+
+            if (req.url.startsWith("/fetch")) {
+                const target = new URL(
+                    req.url,
+                    `http://${req.headers.host}`
+                ).searchParams.get("url") || "";
+                if (/^https?:\/\//i.test(target)) {
+                    try {
+                        await fetch(target, {
+                            signal: AbortSignal.timeout(1500),
+                        });
+                        res.writeHead(200, { "Content-Type": "text/html" });
+                        res.end("<html><body>fetched</body></html>");
+                        return;
+                    } catch {
+                        res.writeHead(502, { "Content-Type": "text/plain" });
+                        res.end("fetch failed");
+                        return;
+                    }
+                }
+                res.writeHead(400, { "Content-Type": "text/plain" });
+                res.end("missing url");
                 return;
             }
 
@@ -601,6 +645,18 @@ test(
                 checkFindingIds.some((id) => id.startsWith("checks.xss.")),
                 "reflected XSS на /echo должен быть подтверждён"
             );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.lfi.traversal.")
+                ),
+                "path traversal на /download должен быть подтверждён"
+            );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.ssrf.oob.")
+                ),
+                "SSRF на /fetch должен подтвердиться OOB-callback"
+            );
             for (const id of [
                 "headers.csp",
                 "headers.hsts",
@@ -612,6 +668,8 @@ test(
                 "xss.reflected",
                 "sqli.error",
                 "sqli.time",
+                "lfi.traversal",
+                "ssrf.oob",
             ]) {
                 assert.ok(
                     summary.checks.results.some(

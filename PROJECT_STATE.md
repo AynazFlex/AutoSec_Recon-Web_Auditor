@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS) и C2.3b (error/time-based SQLi) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi) и C2.3c (path traversal/LFI + SSRF) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.3c — path traversal/LFI и SSRF** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **C2.4 — контроль доступа** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -51,7 +51,8 @@
 - C2.2 (`lib/checks/headers.js`, `cors.js`, `cookies.js`, `redirects.js`, `csrf.js`, `helpers.js`): пассивные клиентские проверки — CSP (unsafe-inline/unsafe-eval/wildcard, object-src, base-uri), HSTS (max-age, includeSubDomains), clickjacking (XFO/CSP frame-ancestors), CORS (отражение Origin, credentials, wildcard, null), cookie-флаги (Secure/HttpOnly/SameSite/`__Host-`/`__Secure-`), open redirect по redirect-параметрам из инвентаря с проверкой `Location` без перехода, CSRF-токены в state-changing формах (без отправки форм); `http.followRedirects:false` для безопасного чтения редиректа; значения cookie не попадают в находки/evidence.
 - C2.3a (`lib/checks/xss.js`): активная проверка reflected XSS (`xss.reflected`), требует `--active`; берёт query-параметры из `inventory.json`, подставляет уникальный payload с `</script><svg/onload=…>`, делает только GET и создаёт high-находку лишь при точном неэкранированном отражении в HTML; JSON/не-HTML ответы пропускаются, лимит кандидатов и `checks.maxRequestsPerCheck` соблюдаются; evidence содержит request/response и фрагмент отражения.
 - C2.3b (`lib/checks/sqli.js`): активные `sqli.error` и `sqli.time`, требуют `--active`; берут query-параметры из inventory, делают только GET. Error-based ищет специфичные сигнатуры SQL-ошибок (MySQL/PostgreSQL/MSSQL/Oracle/SQLite/JDBC/ODBC) и подтверждает повторным запросом; baseline с уже имеющейся SQL-ошибкой пропускается. Time-based подставляет `SLEEP(2)`/`pg_sleep(2)`/`WAITFOR DELAY` и подтверждает задержку ≥1 с относительно baseline повторным запросом. Ограничения кандидатов и `checks.maxRequestsPerCheck` соблюдаются; evidence содержит request/response и фрагмент ошибки/тайминги.
-- Тесты `node:test` (174 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS и SQLi на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.3c (`lib/checks/lfi.js`, `lib/checks/ssrf.js`): активные `lfi.traversal` и `ssrf.oob`, требуют `--active`, только GET. LFI подставляет относительные/абсолютные traversal-payload'ы в query-параметры из inventory (приоритет файловым именам), ищет сигнатуры `/etc/passwd`/`win.ini`/`boot.ini`, пропускает baseline с уже имеющейся сигнатурой и подтверждает находку повтором. SSRF поднимает локальный HTTP-listener (`127.0.0.1`, случайный порт), подставляет его URL с уникальным токеном в URL-подобные параметры и создаёт находку только по фактическому входящему callback; listener отвечает `204`, наружу по умолчанию не ходит. `checks.ssrf` (`listenHost`, `callbackBase`, `port`, `waitMs`) позволяет явно направить callback на доступный цели адрес.
+- Тесты `node:test` (181 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI и SSRF с реальным OOB-callback на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -89,6 +90,8 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/checks/csrf.js` — эвристика CSRF-токенов в формах.
 - `lib/checks/xss.js` — активная проверка reflected XSS (требует `--active`).
 - `lib/checks/sqli.js` — активные error/time-based SQLi-проверки (требуют `--active`).
+- `lib/checks/lfi.js` — активная path traversal/LFI-проверка (требует `--active`).
+- `lib/checks/ssrf.js` — активная SSRF-проверка с локальным OOB-listener'ом (требует `--active`).
 - `lib/checks/helpers.js` — разбор заголовков/cookie/CSP, сбор query-кандидатов и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
@@ -105,11 +108,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.3c** — path traversal/LFI и SSRF.
-2. **C2.4** — контроль доступа.
-3. **C2.5** — аутентификация и сессии.
+1. **C2.4** — контроль доступа.
+2. **C2.5** — аутентификация и сессии.
+3. **C2.6** — загрузка файлов и race conditions.
 
 ## Журнал сессий
+
+### 2026-12-10 (C2.3c)
+
+- Задача: C2.3c — path traversal/LFI и SSRF (safe mode).
+- Статус: done.
+- Изменено: `lib/checks/lfi.js` (новый: `lfi.traversal`, traversal-payload'ы, сигнатуры `/etc/passwd`/`win.ini`/`boot.ini`, baseline, подтверждение, лимиты), `lib/checks/ssrf.js` (новый: `ssrf.oob`, локальный OOB-listener, уникальный токен, подтверждение по фактическому callback, `createSsrfCheck`), `lib/checks/index.js` (регистрация проверок, `DEFAULT_CHECKS.ssrf`, опции реестра), `lib/config.js` / `config.json` (`checks.ssrf` и валидация), `web_scanner.js` (передача `checks.ssrf` в реестр), `tests/checks-lfi-ssrf.test.js` (новый), `tests/checks.test.js`, `tests/config.test.js`, `tests/smoke.test.js` (`/download` и `/fetch` на стенде, реальный callback), `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 181/181; `node --check` — без ошибок.
+- Следующий шаг: **C2.4 — контроль доступа**.
+- Блокеры: нет.
+- Примечание: LFI ограничен query-параметрами (путь/JSON/заголовки не проверяются), делает до 3 кандидатов × 4 payload'а + baseline/подтверждение и требует сигнатуру известного файла. SSRF по умолчанию слушает loopback и не создаёт исходящих запросов к внешним хостам; для удалённой цели нужен явный `checks.ssrf.callbackBase`/`listenHost`. Callback-запрос выполняет сама цель, сканер лишь принимает его на свой listener и отвечает `204`; находка создаётся только при реальном входящем обращении, отражение URL в ответе не считается SSRF. Внешний `callbackBase` делает listener доступным из сети — это осознанный opt-in.
 
 ### 2026-12-09 (C2.3b)
 

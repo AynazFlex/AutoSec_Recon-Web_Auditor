@@ -68,7 +68,13 @@
     "maxRequestsPerCheck": 20,
     "rate": 5,
     "burst": 5,
-    "timeoutMs": 15000
+    "timeoutMs": 15000,
+    "ssrf": {
+      "listenHost": "127.0.0.1",
+      "callbackBase": "",
+      "port": 0,
+      "waitMs": 1500
+    }
   },
   "output": {
     "formats": ["html"],
