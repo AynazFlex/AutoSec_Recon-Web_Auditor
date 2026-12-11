@@ -688,6 +688,23 @@ test(
                 ),
                 "купонный endpoint должен дать предупреждение о гонках"
             );
+
+            const cveResult = summary.checks.results.find(
+                (result) => result.id === "cve.inventory"
+            );
+            assert.ok(cveResult, "cve.inventory должен выполниться");
+            assert.ok(
+                cveResult.findings.some((finding) =>
+                    finding.id.startsWith("inventory.advisory.")
+                ),
+                "офлайн-advisory должен попасть в cve.inventory"
+            );
+            assert.ok(
+                cveResult.findings.every(
+                    (finding) => finding.evidence.includes("source: ")
+                ),
+                "CVE-находка должна содержать версию и источник в evidence"
+            );
             for (const id of [
                 "headers.csp",
                 "headers.hsts",
@@ -711,6 +728,8 @@ test(
                 "upload.surface",
                 "upload.probe",
                 "race.surface",
+                "cve.inventory",
+                "cve.nuclei",
             ]) {
                 assert.ok(
                     summary.checks.results.some(

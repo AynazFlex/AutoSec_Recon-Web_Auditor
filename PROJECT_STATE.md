@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии) и C2.6 (загрузка файлов и race conditions) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions) и C2.7 (зависимости и CVE) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **C2.7 — зависимости и CVE** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **R3.1 — evidence и redaction** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -55,7 +55,8 @@
 - C2.4 (`lib/checks/access-control.js`): `access.forced-browsing` (гостевой GET чувствительных путей из robots/inventory, пропуск login-страниц), `access.idor` (сравнение профилей на URL с ID объекта, инверсия доступа + info-находки роль-матрицы, только статусы/длины тел в evidence), `access.methods` (только `OPTIONS`: TRACE/TRACK и неожиданные PUT/PATCH/DELETE относительно inventory), `access.mass-assignment` (пассивно: привилегированные поля `role`/`isAdmin`/`ownerId`/`balance` и т.п. в write-формах и endpoint'ах). `runChecks` пробрасывает `profiles` (`{name, authenticated}`) из `web_scanner.js`; для гостевых проверок нужен профиль `guest: {}`.
 - C2.5 (`lib/checks/auth.js`): `auth.jwt` (пассивно собирает JWT из Set-Cookie, тела базовой страницы и URL-параметров inventory; `alg:none`, отсутствие подписи, missing/expired `exp`, будущие `nbf`/`iat`; значения токенов не сохраняются), `auth.session` (токены сессии в query-параметрах, широкий `Domain` у session-cookie, info-чек-лист ручной проверки session fixation/logout/MFA; cookie-флаги остаются в `cookies.flags`), `auth.default-creds` (двойной opt-in: `--active` + `checks.auth.defaultCreds=true`, ручной список пар, отдельный HTTP-клиент только с `POST`, `maxAttempts`/`delayMs`, пароли не попадают в evidence). `runChecks` получил опциональный `writeClient` и `context.requestWrite`; `createDefaultCheckRegistry` принимает `options.auth`.
 - C2.6 (`lib/checks/upload.js`, `lib/checks/race.js`): `upload.surface` (пассивно: file-формы, multipart-enctype, HTTP-action и upload-endpoint'ы из inventory), `upload.probe` (двойной opt-in: `--active` + `checks.upload.probe=true`; один безвредный `text/plain` `.txt` с маркером на POST-форму, `maxForms`/`maxBytes`, исполняемые форматы не отправляются, файл не удаляется и в находке есть предупреждение об очистке), `race.surface` (пассивно: state-changing endpoint'ы купонов/переводов/оплаты/голосований/приглашений; активные параллельные запросы не отправляются, info-находка с ручным чек-листом). `writeClient` теперь создаётся при `auth.defaultCreds` **или** `upload.probe`; `createDefaultCheckRegistry` принимает `options.upload`/`options.race`.
-- Тесты `node:test` (209 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности и race-эвристики на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
+- Тесты `node:test` (220 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики и CVE/inventory+nuclei на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -99,6 +100,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/checks/auth.js` — JWT (alg/exp/подпись), сессии/токены в URL, широкий Domain cookie и opt-in default-creds.
 - `lib/checks/upload.js` — surface загрузки файлов и opt-in безопасный upload-probe.
 - `lib/checks/race.js` — пассивная поверхность race-prone endpoint'ов и ручной чек-лист.
+- `lib/checks/cve.js` — пассивные CVE из inventory (OSV/NVD + npm audit) и opt-in safe nuclei.
 - `lib/checks/helpers.js` — разбор заголовков/cookie/CSP, сбор query-кандидатов и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
@@ -115,11 +117,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **C2.7** — зависимости и CVE.
-2. **R3.1** — evidence и redaction.
-3. **R3.2** — Report v2.
+1. **R3.1** — evidence и redaction.
+2. **R3.2** — Report v2.
+3. **R3.3** — Retest и baseline.
 
 ## Журнал сессий
+
+### 2026-12-11 (C2.7)
+
+- Задача: C2.7 — зависимости и CVE.
+- Статус: done.
+- Изменено: `lib/checks/cve.js` (новый: `cve.inventory`, `cve.nuclei`, `buildNucleiArgs`, `parseNucleiOutput`), `lib/checks/index.js` (`DEFAULT_CHECKS.cve`, регистрация проверок, per-check `timeoutMs`, `options.cve`), `lib/config.js` / `config.json` (валидация `checks.cve`), `lib/inventory.js` (в evidence advisories/npm добавлены версия и источник), `web_scanner.js` (CVE-находки создаёт `cve.inventory`, этап инвентаря больше не дублирует их при включённых проверках; `options.cve` в реестре), `tests/checks-cve.test.js` (новый), `tests/checks.test.js` (per-check timeout и регистрация), `tests/config.test.js`, `tests/inventory.test.js`, `tests/smoke.test.js`, `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 220/220; `npm run check` — без ошибок; `npm audit` — 0 уязвимостей.
+- Следующий шаг: **R3.1 — evidence и redaction**.
+- Блокеры: нет.
+- Примечание: `cve.inventory` пассивная и работает только по единому `inventory.json`; CVE появляются только при точном совпадении версии/диапазона с офлайн-кэшем OSV/NVD (`--advisories`) или из `npm audit` (`--project`), поэтому без данных кэша ложных CVE нет. `cve.nuclei` выключена по умолчанию и требует `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout и не сохраняет тела запросов/ответов. Срабатывания nuclei считаются кандидатами на ручное подтверждение. В CI активный nuclei не включается.
 
 ### 2026-12-11 (C2.6)
 

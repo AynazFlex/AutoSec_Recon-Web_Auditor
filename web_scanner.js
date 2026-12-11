@@ -1004,8 +1004,12 @@ async function collectTechInventory(baseUrl) {
             "utf-8"
         );
 
-        for (const finding of buildInventoryFindings(inventory)) {
-            add(finding);
+        // C2.7: при включённых проверках CVE-находки создаёт
+        // `cve.inventory` из единого inventory, чтобы не дублировать их.
+        if (!config.checks.enabled) {
+            for (const finding of buildInventoryFindings(inventory)) {
+                add(finding);
+            }
         }
 
         console.log(
@@ -1091,6 +1095,7 @@ async function runSecurityChecks(baseUrl, inventory) {
                 auth: config.checks.auth,
                 upload: config.checks.upload,
                 race: config.checks.race,
+                cve: config.checks.cve,
             }),
             httpClient,
             writeClient: writeHttpClient,

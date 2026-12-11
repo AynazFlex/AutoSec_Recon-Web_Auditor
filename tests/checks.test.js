@@ -359,6 +359,8 @@ test("встроенная проверка security.txt работает чер
     assert.ok(registry.has("upload.surface"));
     assert.ok(registry.has("upload.probe"));
     assert.ok(registry.has("race.surface"));
+    assert.ok(registry.has("cve.inventory"));
+    assert.ok(registry.has("cve.nuclei"));
 
     const found = await runChecks({
         registry,
@@ -387,4 +389,29 @@ test("встроенная проверка security.txt работает чер
     assert.equal(missing.stats.findings, 0);
     assert.equal(missing.results[0].status, "completed");
     assert.deepEqual(missing.results[0].notes, ["security.txt: HTTP 404"]);
+});
+
+test("per-check timeout переопределяет общий лимит", async () => {
+    const registry = createCheckRegistry([
+        {
+            id: "test.slow",
+            title: "Slow check",
+            timeoutMs: 10,
+            async run() {
+                await new Promise((resolve) => setTimeout(resolve, 60));
+                return [];
+            },
+        },
+    ]);
+
+    const result = await runChecks({
+        registry,
+        httpClient: fakeClient(),
+        baseUrl: BASE,
+        timeoutMs: 1000,
+        rate: 0,
+    });
+
+    assert.equal(result.results[0].status, "error");
+    assert.equal(result.results[0].error, "ERR_CHECK_TIMEOUT");
 });

@@ -42,6 +42,7 @@
 * **Контроль доступа (active/passive)**: `access.forced-browsing` проверяет чувствительные пути из `robots.txt`/inventory под гостевым профилем, `access.idor` сравнивает ответы ролей на URL с идентификаторами объектов и строит роль-матрицу, `access.methods` через `OPTIONS` ищет TRACE/TRACK и неожиданные state-changing методы, `access.mass-assignment` пассивно ищет привилегированные поля в write-формах и endpoint'ах. Изменяющие запросы не отправляются.
 * **Аутентификация и сессии**: `auth.jwt` пассивно собирает JWT из cookie/ответа/URL и проверяет `alg:none`, отсутствие подписи и `exp`; `auth.session` ищет токены в query-параметрах, слишком широкий `Domain` у session-cookie и добавляет info-чек-лист ручной проверки session fixation/logout/MFA; `auth.default-creds` — активная проверка паролей по умолчанию с двойным opt-in (`--active` + `checks.auth.defaultCreds=true`), лимитом попыток и паузой. Значения токенов, cookie и паролей не сохраняются.
 * **Загрузка файлов и race conditions**: `upload.surface` пассивно находит file-формы, multipart-enctype и upload-endpoint'ы, `upload.probe` (opt-in: `--active` + `checks.upload.probe=true`) загружает только безвредный `text/plain` `.txt` с маркером и напоминает удалить файл вручную; `race.surface` пассивно помечает купоны/переводы/оплату/голосования/приглашения для **ручной** проверки гонок. Активные параллельные state-changing запросы не отправляются.
+* **Зависимости и CVE**: `cve.inventory` пассивно превращает в находки точные совпадения из офлайн-кэша OSV/NVD и `npm audit` локального проекта (`--advisories`, `--project`), всегда указывая версию и источник; `cve.nuclei` — активная двойная opt-in проверка (`--active` + `checks.cve.nuclei=true`), запускающая nuclei только по CVE-шаблонам без interactsh и intrusive/bruteforce/fuzz/dos. Результат nuclei считается кандидатом на ручное подтверждение.
 * **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
   * Путей API (`/api/v1/...`).
   * Токенов доступа и API-ключей (с проверкой энтропии).
@@ -229,6 +230,13 @@ npm run check
     },
     "race": {
       "maxFindings": 3
+    },
+    "cve": {
+      "maxFindings": 50,
+      "nuclei": false,
+      "nucleiTimeoutMs": 120000,
+      "nucleiRateLimit": 10,
+      "nucleiSeverity": "critical,high,medium"
     }
   },
   "output": { "formats": ["html"], "baseline": "" }
@@ -282,6 +290,8 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --active --check access.forced-browsing,access.idor,access.methods
 ./run.sh example.com --active --check auth.jwt,auth.session
 ./run.sh example.com --check upload.surface,race.surface
+./run.sh example.com --check cve.inventory
+./run.sh example.com --active --check cve.nuclei
 ./run.sh example.com --active
 ```
 
@@ -325,7 +335,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 
 Для `access.forced-browsing` нужен неаутентифицированный профиль (обычно `guest: {}`), а для `access.idor` — минимум два профиля. Если гостевого профиля нет, forced browsing пропускается с заметкой в `checks.json`; роль-матрица строится по доступным профилям. Проверки не отправляют POST/PUT/PATCH/DELETE: method surface читается через `OPTIONS`, mass assignment анализируется только по inventory. Ответы ролей сравниваются по статусу и длине тела, содержимое объектов в evidence не сохраняется.
 
-`auth.default-creds` и `upload.probe` — единственные места, где сканер может отправить POST. Обе проверки выключены по умолчанию и требуют одновременно `--active` и соответствующий флаг в конфиге (`checks.auth.defaultCreds` / `checks.upload.probe`). Для них создаётся отдельный HTTP-клиент, которому разрешён только `POST`; действуют общий scope/rate limit и лимиты попыток. Пароли не попадают в `checks.json`, evidence, отчёт или логи, а тела POST-запросов evidence не сохраняет.
+`auth.default-creds` и `upload.probe` — единственные встроенные проверки, которые отправляют POST через HTTP-клиент сканера. Обе выключены по умолчанию и требуют одновременно `--active` и соответствующий флаг в конфиге (`checks.auth.defaultCreds` / `checks.upload.probe`). Для них создаётся отдельный HTTP-клиент, которому разрешён только `POST`; действуют общий scope/rate limit и лимиты попыток. Пароли не попадают в `checks.json`, evidence, отчёт или логи, а тела POST-запросов evidence не сохраняет. `cve.nuclei` — отдельный внешний инструмент: он выключен по умолчанию, ограничен safe-шаблонами и не использует этот HTTP-клиент.
 
 ```json
 "checks": {
@@ -351,6 +361,21 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 }
 ```
 
+`cve.inventory` — пассивная проверка: она не делает запросов и работает только с уже собранным единым inventory (`inventory.json`). Совпадения берутся из офлайн-кэша OSV/NVD (`--advisories`) и `npm audit` (`--project`), причём только по точной версии или semver-диапазону; если кэш не задан, CVE не выдумываются. В evidence каждой находки есть имя компонента, версия и источник (`server-header`, `npm audit` и т.п.).
+
+`cve.nuclei` — активная и выключенная по умолчанию проверка. Она запускается только при `--active` и `checks.cve.nuclei=true`, требует установленный `nuclei` и использует только CVE-шаблоны (`-tags cve`) с исключением `intrusive,bruteforce,fuzz,dos`, без interactsh и с ограничением rate limit. Найденные срабатывания — кандидаты на ручное подтверждение: сканер не сохраняет тела запросов/ответов nuclei и не пытается эксплуатировать уязвимость.
+
+```json
+"checks": {
+  "cve": {
+    "nuclei": true,
+    "nucleiTimeoutMs": 120000,
+    "nucleiRateLimit": 10,
+    "nucleiSeverity": "critical,high,medium"
+  }
+}
+```
+
 ### Коды возврата
 
 * `0` — все этапы выполнены;
@@ -361,8 +386,8 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 * CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
 * Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки. JS-endpoint'ы извлекаются из уже загруженных скриптов и не вызываются.
 * API discovery пассивен: использует только `GET`/`HEAD`/`OPTIONS`, GraphQL introspection — read-only GET-запрос; найденные endpoint'ы не атакуются и значения параметров не подставляются.
-* Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. C2.3b добавляет `sqli.error` (сигнатуры SQL-ошибок, которых не было в baseline, с повтором) и `sqli.time` (`SLEEP`/`pg_sleep`/`WAITFOR` с подтверждением задержки); time-based может замедлить скан на несколько секунд. C2.3c добавляет `lfi.traversal` (traversal-payload'ы и сигнатуры `/etc/passwd`/`win.ini` с повтором) и `ssrf.oob` (локальный OOB-listener и подтверждение по фактическому callback); SSRF по умолчанию не выходит в интернет, но при `callbackBase`/`listenHost` на внешний адрес listener становится доступен из сети — это явный opt-in. C2.4 добавляет контроль доступа: `access.forced-browsing` (гостевой GET чувствительных путей), `access.idor` (сравнение ролей на object URL и роль-матрица), `access.methods` (только `OPTIONS`, без изменяющих запросов) и пассивный `access.mass-assignment`; для гостевых проверок нужен `guest`-профиль. C2.5 добавляет `auth.jwt` (alg:none/подпись/exp без сохранения токена), `auth.session` (токены в URL, широкий Domain cookie и ручной чек-лист по session fixation/logout/MFA) и opt-in `auth.default-creds` (только POST, отдельный клиент, `maxAttempts`/`delayMs`, без сохранения пароля). C2.6 добавляет `upload.surface` (file-формы, multipart и upload-endpoint'ы), opt-in `upload.probe` (безвредный `.txt` с маркером и предупреждением об очистке) и `race.surface` (купон/перевод/оплата/голос — только ручная проверка, без параллельных изменяющих запросов). Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
-* Инвентарь технологий не выдумывает CVE: находки появляются только при точном совпадении имени и версии/диапазона с офлайн-кэшем OSV/CVE, который передаётся через `--advisories`. `npm audit` выполняется только для явно указанного локального проекта (`--project`) и требует доступа к npm registry или кэшу.
+* Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. C2.3b добавляет `sqli.error` (сигнатуры SQL-ошибок, которых не было в baseline, с повтором) и `sqli.time` (`SLEEP`/`pg_sleep`/`WAITFOR` с подтверждением задержки); time-based может замедлить скан на несколько секунд. C2.3c добавляет `lfi.traversal` (traversal-payload'ы и сигнатуры `/etc/passwd`/`win.ini` с повтором) и `ssrf.oob` (локальный OOB-listener и подтверждение по фактическому callback); SSRF по умолчанию не выходит в интернет, но при `callbackBase`/`listenHost` на внешний адрес listener становится доступен из сети — это явный opt-in. C2.4 добавляет контроль доступа: `access.forced-browsing` (гостевой GET чувствительных путей), `access.idor` (сравнение ролей на object URL и роль-матрица), `access.methods` (только `OPTIONS`, без изменяющих запросов) и пассивный `access.mass-assignment`; для гостевых проверок нужен `guest`-профиль. C2.5 добавляет `auth.jwt` (alg:none/подпись/exp без сохранения токена), `auth.session` (токены в URL, широкий Domain cookie и ручной чек-лист по session fixation/logout/MFA) и opt-in `auth.default-creds` (только POST, отдельный клиент, `maxAttempts`/`delayMs`, без сохранения пароля). C2.6 добавляет `upload.surface` (file-формы, multipart и upload-endpoint'ы), opt-in `upload.probe` (безвредный `.txt` с маркером и предупреждением об очистке) и `race.surface` (купон/перевод/оплата/голос — только ручная проверка, без параллельных изменяющих запросов). C2.7 добавляет `cve.inventory` (пассивные CVE из офлайн-кэша OSV/NVD и `npm audit`, только точные версии/диапазоны, версия и источник в evidence) и opt-in `cve.nuclei` (только CVE-шаблоны, без interactsh и intrusive/bruteforce/fuzz/dos, результат — кандидат на ручное подтверждение). Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
+* Инвентарь технологий не выдумывает CVE: `cve.inventory` создаёт находки только при точном совпадении имени и версии/диапазона с офлайн-кэшем OSV/CVE, который передаётся через `--advisories`. `npm audit` выполняется только для явно указанного локального проекта (`--project`) и требует доступа к npm registry или кэшу. `cve.nuclei` — отдельная opt-in проверка; без установленного nuclei она только пишет заметку и не делает запросов.
 * `nmap` по умолчанию сканирует топ-1000 портов; `--full-ports` включает диапазон 1-65535 (существенно дольше).
 * Встроенный словарь `wordlists/common.txt` — базовый; для полноценного аудита подключите свой список через `--wordlist`.
 * Лимиты, таймауты и конкурентность настраиваются в `config.json`.
@@ -421,7 +446,7 @@ scans/
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
 │   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
-│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2-C2.6
+│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2-C2.7
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами
 │   ├── export/         # JSON, SARIF 2.1.0 и baseline для CI

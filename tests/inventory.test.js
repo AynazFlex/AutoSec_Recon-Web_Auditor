@@ -414,7 +414,7 @@ test("buildInventoryFindings: advisories и npm audit", () => {
                 aliases: ["GHSA-xxxx"],
                 severity: "high",
                 summary: "nginx issue",
-                component: { name: "nginx", version: "1.24.0" },
+                component: { name: "nginx", version: "1.24.0", source: "server-header" },
                 fixed: ["1.25.0"],
                 references: ["https://example.com/cve"],
             },
@@ -439,9 +439,11 @@ test("buildInventoryFindings: advisories и npm audit", () => {
     assert.match(findings[0].id, /^inventory\.advisory\./);
     assert.equal(findings[0].severity, "high");
     assert.ok(findings[0].evidence.includes("CVE-2024-0001"));
+    assert.ok(findings[0].evidence.includes("source: server-header"));
     assert.match(findings[1].id, /^inventory\.npm\./);
     assert.equal(findings[1].severity, "medium");
     assert.ok(findings[1].evidence.includes("lodash@4.17.20"));
+    assert.ok(findings[1].evidence.includes("source: npm audit"));
 
     assert.deepEqual(buildInventoryFindings({}), []);
 });

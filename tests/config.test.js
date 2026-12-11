@@ -287,6 +287,11 @@ test("CLI настраивает фреймворк проверок", () => {
     assert.equal(defaults.checks.upload.maxForms, 2);
     assert.equal(defaults.checks.upload.maxBytes, 32768);
     assert.equal(defaults.checks.race.maxFindings, 3);
+    assert.equal(defaults.checks.cve.nuclei, false);
+    assert.equal(defaults.checks.cve.maxFindings, 50);
+    assert.equal(defaults.checks.cve.nucleiTimeoutMs, 120000);
+    assert.equal(defaults.checks.cve.nucleiRateLimit, 10);
+    assert.equal(defaults.checks.cve.nucleiSeverity, "critical,high,medium");
 
     const config = loadConfig({
         ...missingConfig,

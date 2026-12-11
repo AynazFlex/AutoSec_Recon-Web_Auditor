@@ -88,6 +88,13 @@
     },
     "race": {
       "maxFindings": 3
+    },
+    "cve": {
+      "maxFindings": 50,
+      "nuclei": false,
+      "nucleiTimeoutMs": 120000,
+      "nucleiRateLimit": 10,
+      "nucleiSeverity": "critical,high,medium"
     }
   },
   "output": {
