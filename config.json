@@ -80,6 +80,14 @@
       "maxAttempts": 3,
       "delayMs": 1000,
       "credentials": []
+    },
+    "upload": {
+      "probe": false,
+      "maxForms": 2,
+      "maxBytes": 32768
+    },
+    "race": {
+      "maxFindings": 3
     }
   },
   "output": {

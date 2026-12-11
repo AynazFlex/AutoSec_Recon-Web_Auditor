@@ -153,6 +153,10 @@ test(
                         '<a href="/about">About</a>' +
                         '<form action="/login" method="post">' +
                         '<input name="user"><input type="password" name="pass"></form>' +
+                        '<form action="/upload" method="post" enctype="multipart/form-data">' +
+                        '<input type="file" name="file"></form>' +
+                        '<form action="/coupon/redeem" method="post">' +
+                        '<input name="code"></form>' +
                         "</body></html>"
                 );
                 return;
@@ -672,6 +676,18 @@ test(
                 ),
                 "login-форма должна добавить ручной чек-лист по сессиям"
             );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.upload.surface.")
+                ),
+                "форма с file-полем должна дать upload-находку"
+            );
+            assert.ok(
+                checkFindingIds.some((id) =>
+                    id.startsWith("checks.race.surface.")
+                ),
+                "купонный endpoint должен дать предупреждение о гонках"
+            );
             for (const id of [
                 "headers.csp",
                 "headers.hsts",
@@ -692,6 +708,9 @@ test(
                 "auth.jwt",
                 "auth.session",
                 "auth.default-creds",
+                "upload.surface",
+                "upload.probe",
+                "race.surface",
             ]) {
                 assert.ok(
                     summary.checks.results.some(

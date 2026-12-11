@@ -228,10 +228,12 @@ const httpClient = createHttpClient({
     safeMode: true,
 });
 
-// C2.5: отдельный клиент только для opt-in проверки default creds.
-// POST разрешён лишь этой проверке; по умолчанию клиента нет.
+// C2.5/C2.6: отдельный клиент только для opt-in POST-проверок
+// (default creds и upload probe). POST разрешён лишь этим проверкам;
+// по умолчанию клиента нет.
 const writeHttpClient =
-    config.checks.auth?.defaultCreds === true
+    config.checks.auth?.defaultCreds === true ||
+    config.checks.upload?.probe === true
         ? createHttpClient({
               ...httpClientOptions,
               safeMode: true,
@@ -1087,6 +1089,8 @@ async function runSecurityChecks(baseUrl, inventory) {
             registry: createDefaultCheckRegistry({
                 ssrf: config.checks.ssrf,
                 auth: config.checks.auth,
+                upload: config.checks.upload,
+                race: config.checks.race,
             }),
             httpClient,
             writeClient: writeHttpClient,

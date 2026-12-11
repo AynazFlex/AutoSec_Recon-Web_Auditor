@@ -356,6 +356,9 @@ test("встроенная проверка security.txt работает чер
     assert.ok(registry.has("auth.jwt"));
     assert.ok(registry.has("auth.session"));
     assert.ok(registry.has("auth.default-creds"));
+    assert.ok(registry.has("upload.surface"));
+    assert.ok(registry.has("upload.probe"));
+    assert.ok(registry.has("race.surface"));
 
     const found = await runChecks({
         registry,

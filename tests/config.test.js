@@ -283,6 +283,10 @@ test("CLI настраивает фреймворк проверок", () => {
     assert.equal(defaults.checks.auth.maxAttempts, 3);
     assert.equal(defaults.checks.auth.delayMs, 1000);
     assert.deepEqual(defaults.checks.auth.credentials, []);
+    assert.equal(defaults.checks.upload.probe, false);
+    assert.equal(defaults.checks.upload.maxForms, 2);
+    assert.equal(defaults.checks.upload.maxBytes, 32768);
+    assert.equal(defaults.checks.race.maxFindings, 3);
 
     const config = loadConfig({
         ...missingConfig,
