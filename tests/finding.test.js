@@ -42,6 +42,8 @@ test("normalizeFinding заполняет поля по умолчанию", () 
     assert.equal(finding.remediation, "");
     assert.equal(finding.request, null);
     assert.equal(finding.response, null);
+    assert.equal(finding.poc, "");
+    assert.deepEqual(finding.screenshots, []);
     assert.equal(finding.source, null);
     assert.equal(finding.firstSeen, null);
     assert.equal(finding.lastSeen, null);
@@ -79,6 +81,8 @@ test("normalizeFinding сохраняет заданные поля", () => {
         evidence: "e",
         request: "GET /",
         response: "HTTP/1.1 200",
+        poc: "",
+        screenshots: [],
         remediation: "fix",
         references: ["https://example.com/cvss"],
         tags: ["tls"],

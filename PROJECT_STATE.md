@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions) и C2.7 (зависимости и CVE) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE) и R3.1 (evidence и redaction) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **R3.1 — evidence и redaction** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **R3.2 — Report v2** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -29,7 +29,7 @@
 - Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
 - Санитизация Metasploit RC.
 - Единая модель находок: `critical/high/medium/low/info` + рекомендации.
-- Finding v2 (`lib/finding.js`): `normalizeFinding`, `validateFinding`, `severityRank`; поля `id/title/severity/category/confidence/cvss/evidence/request/response/remediation/references/tags/source/firstSeen/lastSeen`; старое `recommendation` → `remediation`; отчёт и diff работают со старыми находками.
+- Finding v2 (`lib/finding.js`): `normalizeFinding`, `validateFinding`, `severityRank`; поля `id/title/severity/category/confidence/cvss/evidence/request/response/poc/screenshots/remediation/references/tags/source/firstSeen/lastSeen`; старое `recommendation` → `remediation`; evidence/request/response/poc проходят redaction, отчёт и diff работают со старыми находками.
 - Scope guard (`lib/scope.js`): allowlist доменов/IP, поддомены цели, запрет внешних хостов, только http/https, защита от userinfo- и суффикс-обходов (IP без суффикс-матчинга).
 - Безопасный HTTP-клиент (`lib/http.js`): проверка scope на каждый запрос и каждый hop редиректа, учётные данные только в scope и только по strict TLS (lenient auth — явный opt-in), rate limit (token bucket), timeout, лимит тела ответа (5 МБ по умолчанию) и редиректов, safe mode (GET/HEAD/OPTIONS). Все HTTP-запросы `web_scanner.js` переведены на него; TLS-аудит фильтрует цели по scope.
 - FFUF: `-mc`, rate/threads/timeout, словарь `wordlists/common.txt`.
@@ -56,7 +56,8 @@
 - C2.5 (`lib/checks/auth.js`): `auth.jwt` (пассивно собирает JWT из Set-Cookie, тела базовой страницы и URL-параметров inventory; `alg:none`, отсутствие подписи, missing/expired `exp`, будущие `nbf`/`iat`; значения токенов не сохраняются), `auth.session` (токены сессии в query-параметрах, широкий `Domain` у session-cookie, info-чек-лист ручной проверки session fixation/logout/MFA; cookie-флаги остаются в `cookies.flags`), `auth.default-creds` (двойной opt-in: `--active` + `checks.auth.defaultCreds=true`, ручной список пар, отдельный HTTP-клиент только с `POST`, `maxAttempts`/`delayMs`, пароли не попадают в evidence). `runChecks` получил опциональный `writeClient` и `context.requestWrite`; `createDefaultCheckRegistry` принимает `options.auth`.
 - C2.6 (`lib/checks/upload.js`, `lib/checks/race.js`): `upload.surface` (пассивно: file-формы, multipart-enctype, HTTP-action и upload-endpoint'ы из inventory), `upload.probe` (двойной opt-in: `--active` + `checks.upload.probe=true`; один безвредный `text/plain` `.txt` с маркером на POST-форму, `maxForms`/`maxBytes`, исполняемые форматы не отправляются, файл не удаляется и в находке есть предупреждение об очистке), `race.surface` (пассивно: state-changing endpoint'ы купонов/переводов/оплаты/голосований/приглашений; активные параллельные запросы не отправляются, info-находка с ручным чек-листом). `writeClient` теперь создаётся при `auth.defaultCreds` **или** `upload.probe`; `createDefaultCheckRegistry` принимает `options.upload`/`options.race`.
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
-- Тесты `node:test` (220 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики и CVE/inventory+nuclei на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
+- Тесты `node:test` (230 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei и redaction evidence на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -86,6 +87,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/crawl.js` — crawlSite, extractLinks/extractForms/extractScripts/extractJsEndpoints, robots/sitemap, buildCrawlFindings.
 - `lib/api.js` — discoverApi, parseOpenApiSpec, buildApiCandidates, buildApiFindings (OpenAPI/GraphQL/endpoint'ы).
 - `lib/inventory.js` — detectTechnologies, extractNextData/extractChunkPaths, matchAdvisories, parseNpmAuditOutput, buildInventory/buildInventoryFindings; buildUnifiedInventory/validateInventory и INVENTORY_SCHEMA (единый inventory.json).
+- `lib/evidence.js` — redaction (заголовки, URL, токены, cookie, PII) и evidence-артефакты: коллектор, request/response, PoC, скриншоты.
 - `lib/checks/index.js` — createCheckRegistry, runChecks, evidence capture, лимиты и встроенная проверка `http.security-txt`.
 - `lib/checks/headers.js` — проверки CSP, HSTS и clickjacking.
 - `lib/checks/cors.js` — CORS-политика (Origin, credentials, wildcard).
@@ -117,11 +119,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **R3.1** — evidence и redaction.
-2. **R3.2** — Report v2.
-3. **R3.3** — Retest и baseline.
+1. **R3.2** — Report v2.
+2. **R3.3** — Retest и baseline.
+3. **R3.4** — CI-артефакты и уведомления.
 
 ## Журнал сессий
+
+### 2026-12-12 (R3.1)
+
+- Задача: R3.1 — evidence и redaction.
+- Статус: done.
+- Изменено: `lib/evidence.js` (новый: `redactText`, `redactUrl`, `redactFinding`, `sanitizeHeaders`, `createEvidenceCollector`, `normalizeEvidenceEntry`, `normalizePoc`, `normalizeScreenshots`), `lib/finding.js` (`poc`/`screenshots`, redaction evidence/request/response, валидация), `lib/checks/index.js` (коллектор и `sanitizeHeaders` из `lib/evidence.js`), `lib/report.js` (блок «Доказательства», redaction на границе рендера, CSS), `tests/evidence.test.js` (новый), `tests/finding.test.js`, `tests/fixtures/export/findings.json`, `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 230/230; `npm run check` — без ошибок; `npm audit` — 0 уязвимостей.
+- Следующий шаг: **R3.2 — Report v2**.
+- Блокеры: нет.
+- Примечание: redaction применяется дважды — при нормализации находки и при рендере отчёта/фильтрации diff, поэтому старые/сырые находки тоже не показывают секреты. В свободном тексте намеренно не маскируются `sid:`/`session:` (это диагностика cookie-флагов), но значения query-параметров `sid`/`session` и заголовки `Cookie`/`Set-Cookie` скрываются. Скриншоты принимаются только как PNG/JPEG/WebP/GIF в base64/data-URI; SVG и превышение лимита отбрасываются. Поля `poc`/`screenshots` добавлены в Finding v2 и JSON-экспорт.
 
 ### 2026-12-11 (C2.7)
 

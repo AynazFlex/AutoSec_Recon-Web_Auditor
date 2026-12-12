@@ -33,7 +33,7 @@
 * **API discovery**: Поиск OpenAPI/Swagger-схем, GraphQL introspection (read-only GET), проверка типовых API-путей и endpoint'ов из JS/краулера через `OPTIONS`/`GET`; сохранение схемы, методов и параметров в `api.json`.
 * **Инвентарь технологий**: Версии nginx/Apache/Node.js/PHP/WordPress/Next.js и других компонентов из заголовков, cookie и HTML; JS-чанки, Next.js build data и манифесты; офлайн-кэш CVE/OSV с точным сопоставлением версий и `npm audit` для локального проекта (`tech.json`).
 * **Единый инвентарь**: `inventory.json` объединяет URL-индекс, параметры, формы, ссылки, JS-endpoint'ы, API discovery и технологии; структура описана JSON Schema (`INVENTORY_SCHEMA`) и проверяется при записи.
-* **Фреймворк проверок**: Реестр пассивных и активных проверок, выбор через `--check`, `--dry-run` и `--active`; evidence capture с редактированием секретных заголовков, лимит запросов на проверку и общий rate limit.
+* **Фреймворк проверок**: Реестр пассивных и активных проверок, выбор через `--check`, `--dry-run` и `--active`; evidence capture с маскированием секретных заголовков, URL/query-параметров, токенов, cookie и PII (`lib/evidence.js`), лимит запросов на проверку и общий rate limit.
 * **Пассивные клиентские проверки**: CSP (unsafe-inline/unsafe-eval/wildcard, object-src, base-uri), HSTS (max-age, includeSubDomains), clickjacking (X-Frame-Options/CSP frame-ancestors), CORS (отражение Origin, credentials, wildcard), cookie-флаги (Secure/HttpOnly/SameSite/префиксы), open redirect по параметрам из инвентаря и CSRF-токены в формах.
 * **Reflected XSS (active)**: Подстановка уникального HTML/JS payload в query-параметры из инвентаря и подтверждение неэкранированного отражения в HTML; только `GET`, запускается явно через `--active`.
 * **SQLi (active, safe mode)**: Error-based поиск сигнатур SQL-ошибок относительно baseline и time-based проверка `SLEEP`/`pg_sleep`/`WAITFOR` с повторным подтверждением задержки; только `GET`, требует `--active`.
@@ -52,6 +52,7 @@
 * Полностью автономный отчёт: CSS и SVG-диаграммы встроены в HTML, без CDN и внешних зависимостей.
 * Единая модель находок с уровнями **Critical / High / Medium / Low / Info**, категориями и рекомендациями.
 * Все данные экранируются перед вставкой в HTML.
+* Блок «Доказательства» у находки: request/response, PoC и скриншоты (только безопасные растровые image-типы); секреты повторно маскируются перед рендером.
 * Отчёт открывается офлайн и пригоден для передачи заказчику одним файлом.
 * Сравнение с предыдущим прогоном: новые, исчезнувшие и сохранившиеся находки + `diff.json`.
 * Машиночитаемый экспорт: стабильный `findings.json`, SARIF 2.1.0 и baseline для CI (`--format`, `--baseline`).
@@ -301,7 +302,7 @@ node scanner.js example.com --config ./configs/aggressive.json
 
 `--baseline <path>` фильтрует известные находки в JSON/SARIF-экспорте и управляет кодом возврата: если файла нет, он создаётся из текущего прогона; если есть — новые `critical`/`high` дают код `1` (для CI), а известные находки не считаются регрессией. `summary.json` и HTML-отчёт всегда содержат полный список находок.
 
-`--check <ids>` запускает только перечисленные проверки (через запятую), `--dry-run` показывает выбранные проверки без единого запроса, `--active` разрешает проверки с `active: true`. Пассивные проверки выполняются по умолчанию; результат и evidence сохраняются в `checks.json`, секретные заголовки (`Authorization`, `Cookie`) в evidence не попадают.
+`--check <ids>` запускает только перечисленные проверки (через запятую), `--dry-run` показывает выбранные проверки без единого запроса, `--active` разрешает проверки с `active: true`. Пассивные проверки выполняются по умолчанию; результат и evidence сохраняются в `checks.json`. Evidence проходит через `lib/evidence.js`: заголовки `Authorization`/`Cookie`/`Set-Cookie`, значения query-параметров вроде `token`/`password`/`api_key`, Bearer/JWT, приватные ключи, e-mail и телефоны маскируются; тело ответа обрезается, а скриншоты ограничены по типу и размеру.
 
 SSRF-проверка `ssrf.oob` по умолчанию поднимает listener на `127.0.0.1` и подставляет его адрес в параметры цели. Для удалённой цели, которая не может достучаться до loopback, задайте address, доступный с целевого сервера, и при необходимости listen-host/порт:
 
@@ -446,6 +447,7 @@ scans/
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
 │   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
+│   ├── evidence.js     # Evidence-артефакты и redaction: заголовки, URL, токены, cookie, PII
 │   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2-C2.7
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами

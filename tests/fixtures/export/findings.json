@@ -30,6 +30,8 @@
       "evidence": "https://example.com/.env → HTTP 200",
       "request": null,
       "response": null,
+      "poc": "",
+      "screenshots": [],
       "remediation": "Закройте файл на уровне веб-сервера.",
       "references": [],
       "tags": [],
@@ -47,6 +49,8 @@
       "evidence": "https://example.com: сертификат истёк",
       "request": "https://example.com",
       "response": "HTTP 200",
+      "poc": "",
+      "screenshots": [],
       "remediation": "Обновите сертификат.",
       "references": [],
       "tags": [
@@ -66,6 +70,8 @@
       "evidence": "Нет на 1 из 2 хостов: example.com",
       "request": null,
       "response": null,
+      "poc": "",
+      "screenshots": [],
       "remediation": "Добавьте X-Frame-Options: DENY или SAMEORIGIN.",
       "references": [
         "https://developer.mozilla.org/docs/Web/HTTP/Headers/X-Frame-Options"
