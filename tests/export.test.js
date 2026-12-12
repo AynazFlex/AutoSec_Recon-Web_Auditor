@@ -228,6 +228,65 @@ test("writeExports создаёт baseline, а затем блокирует т�
     }
 });
 
+test("writeExports возвращает retest-статусы и блокирует регрессию критичности", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-export-"));
+    const baselinePath = path.join(dir, "baseline.json");
+
+    try {
+        writeExports({
+            summary: SUMMARY,
+            runDir: dir,
+            formats: ["json", "sarif"],
+            baselinePath,
+            generatedAt: GENERATED_AT,
+        });
+
+        const severityRegression = {
+            ...SUMMARY,
+            findings: [
+                {
+                    ...SUMMARY.findings[0],
+                    severity: "high",
+                },
+                ...SUMMARY.findings.slice(1),
+            ],
+        };
+        const result = writeExports({
+            summary: severityRegression,
+            runDir: dir,
+            formats: ["json", "sarif"],
+            baselinePath,
+            generatedAt: GENERATED_AT,
+        });
+
+        assert.equal(result.blocking, true);
+        assert.equal(result.retest.counts.regressed, 1);
+        assert.equal(result.retest.counts.open, SUMMARY.findings.length - 1);
+        assert.equal(result.retest.baseline.domain, "example.com");
+        assert.equal(result.baseline.regressed, 1);
+        assert.deepEqual(
+            result.findings.map((finding) => finding.id),
+            ["header.x-frame-options"]
+        );
+
+        const exported = JSON.parse(
+            fs.readFileSync(path.join(dir, "findings.json"), "utf-8")
+        );
+        assert.equal(exported.retest.counts.regressed, 1);
+        assert.equal(exported.retest.counts.open, SUMMARY.findings.length - 1);
+
+        const sarif = JSON.parse(
+            fs.readFileSync(path.join(dir, "findings.sarif"), "utf-8")
+        );
+        assert.equal(
+            sarif.runs[0].properties.retest.counts.regressed,
+            1
+        );
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("writeExports не создаёт baseline, если это запрещено", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-export-"));
     const baselinePath = path.join(dir, "missing-baseline.json");

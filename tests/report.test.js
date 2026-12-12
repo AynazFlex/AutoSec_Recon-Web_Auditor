@@ -363,6 +363,63 @@ test("renderReport v2 помечает находку как открытую п
     assert.ok(html.includes("Повторная проверка: Открыта"));
 });
 
+test("renderReport v2 показывает ретест по baseline со статусами и регрессией", () => {
+    const regressed = {
+        id: "headers.csp",
+        title: "Нет CSP",
+        severity: "high",
+        category: "headers",
+        evidence: "CSP отсутствует",
+    };
+    const open = {
+        id: "headers.hsts",
+        title: "Нет HSTS",
+        severity: "medium",
+        category: "headers",
+        evidence: "HSTS отсутствует",
+    };
+
+    const html = renderReport({
+        domain: "example.com",
+        findings: [regressed, open],
+        retest: {
+            baseline: {
+                generatedAt: "2026-01-01T00:00:00.000Z",
+                domain: "example.com",
+                version: 1,
+            },
+            new: [],
+            open: [open],
+            regressed: [regressed],
+            fixed: [
+                {
+                    id: "headers.x-frame-options",
+                    title: "Нет X-Frame-Options",
+                    severity: "low",
+                    category: "headers",
+                    count: 2,
+                },
+            ],
+            counts: {
+                new: 0,
+                open: 1,
+                regressed: 1,
+                fixed: 2,
+                baseline: 3,
+                current: 2,
+            },
+        },
+    });
+
+    assert.ok(html.includes("Повторная проверка: Регрессия"));
+    assert.ok(html.includes("Повторная проверка: Открыта"));
+    assert.ok(html.includes("Ретест по baseline"));
+    assert.ok(html.includes("📈 Регрессии"));
+    assert.ok(html.includes("Baseline: новых 0, открыто 1, регрессий 1, исправлено 2"));
+    assert.ok(html.includes("Нет X-Frame-Options"));
+    assert.ok(html.includes("×2"));
+});
+
 test("renderReport v2 без diff помечает retest как «нет сравнения»", () => {
     const html = renderReport({
         domain: "example.com",

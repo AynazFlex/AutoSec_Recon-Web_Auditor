@@ -5,9 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import {
     compareFindings,
+    compareWithBaseline,
     findPreviousRunDir,
     findingKey,
 } from "../lib/diff.js";
+import { buildBaseline } from "../lib/export/baseline.js";
 
 test("compareFindings различает новые, исчезнувшие и сохранившиеся", () => {
     const result = compareFindings(
@@ -38,6 +40,84 @@ test("compareFindings поддерживает находки без id и ду�
     assert.equal(result.counts.persisting, 1);
     assert.equal(result.counts.added, 1);
     assert.equal(result.counts.fixed, 1);
+});
+
+test("compareWithBaseline различает new/open/regressed/fixed", () => {
+    const baseline = buildBaseline(
+        [
+            { id: "known.medium", title: "Известная", severity: "medium" },
+            { id: "known.high", title: "Известная высокая", severity: "high" },
+            { id: "fixed", title: "Исправленная", severity: "low" },
+        ],
+        { generatedAt: "2026-01-01T00:00:00.000Z", domain: "example.com" }
+    );
+
+    const result = compareWithBaseline(
+        [
+            { id: "known.medium", title: "Известная", severity: "medium" },
+            { id: "known.high", title: "Известная высокая", severity: "critical" },
+            { id: "brand.new", title: "Новая", severity: "high" },
+        ],
+        baseline
+    );
+
+    assert.deepEqual(result.new.map((finding) => finding.id), ["brand.new"]);
+    assert.deepEqual(result.open.map((finding) => finding.id), ["known.medium"]);
+    assert.deepEqual(result.regressed.map((finding) => finding.id), ["known.high"]);
+    assert.deepEqual(result.fixed.map((finding) => finding.id), ["fixed"]);
+    assert.deepEqual(result.counts, {
+        new: 1,
+        open: 1,
+        regressed: 1,
+        fixed: 1,
+        baseline: 3,
+        current: 3,
+    });
+    assert.deepEqual(result.baseline, {
+        generatedAt: "2026-01-01T00:00:00.000Z",
+        domain: "example.com",
+        version: 1,
+    });
+});
+
+test("compareWithBaseline учитывает count и снижение критичности", () => {
+    const baseline = buildBaseline([
+        { id: "dup", title: "Дубль", severity: "high" },
+        { id: "dup", title: "Дубль", severity: "high" },
+        { id: "downgraded", title: "Снижение", severity: "high" },
+    ]);
+
+    const result = compareWithBaseline(
+        [
+            { id: "dup", title: "Дубль", severity: "high" },
+            { id: "dup", title: "Дубль", severity: "high" },
+            { id: "downgraded", title: "Снижение", severity: "low" },
+        ],
+        baseline
+    );
+
+    assert.equal(result.counts.new, 0);
+    assert.equal(result.counts.open, 3);
+    assert.equal(result.counts.regressed, 0);
+    assert.equal(result.counts.fixed, 0);
+});
+
+test("compareWithBaseline не скрывает лишний дубль сверх baseline", () => {
+    const baseline = buildBaseline([
+        { id: "dup", title: "Дубль", severity: "high" },
+    ]);
+
+    const result = compareWithBaseline(
+        [
+            { id: "dup", title: "Дубль", severity: "high" },
+            { id: "dup", title: "Дубль", severity: "high" },
+        ],
+        baseline
+    );
+
+    assert.equal(result.counts.open, 1);
+    assert.equal(result.counts.new, 1);
+    assert.equal(result.counts.fixed, 0);
 });
 
 test("findPreviousRunDir возвращает ближайший предыдущий прогон", () => {

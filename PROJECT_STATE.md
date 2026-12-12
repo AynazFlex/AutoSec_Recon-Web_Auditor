@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction) и R3.2 (Report v2) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2) и R3.3 (retest и baseline) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **R3.3 — Retest и baseline** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **R3.4 — CI-артефакты и уведомления** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -39,6 +39,7 @@
 - Конфиг `config.json` + CLI-флаги (`lib/config.js`, `--no-nmap`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--config`).
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
 - Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
+- R3.3 (`lib/diff.js`, `lib/export/baseline.js`, `lib/export/index.js`, `lib/report.js`): `compareWithBaseline` сравнивает текущий прогон со статическим baseline по id с учётом `count`; статусы `new`/`open`/`regressed`/`fixed`, рост критичности — регрессия; `retest` возвращается экспортом и попадает в `summary.json`/JSON/SARIF; в HTML-отчёте — раздел «Ретест по baseline», бейджи и счётчики в executive summary; CI блокируется на новых и регрессировавших critical/high.
 - F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
 - Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
 - D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
@@ -109,8 +110,8 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
 - `lib/export/sarif.js` — SARIF 2.1.0 для CI.
-- `lib/export/baseline.js` — baseline-снимок, фильтрация известных находок, blocking-проверка.
-- `lib/export/index.js` — запись `findings.json`/`findings.sarif` и bootstrap baseline.
+- `lib/export/baseline.js` — baseline-снимок, сравнение для retest, фильтрация известных находок, blocking-проверка.
+- `lib/export/index.js` — запись `findings.json`/`findings.sarif`, bootstrap baseline и возврат retest-статусов.
 - `lib/config.js` — конфиг + CLI.
 - `wordlists/common.txt` — базовый словарь.
 - `tests/` — unit-тесты (`tests/fixtures/export/` — golden-фикстуры).
@@ -120,11 +121,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **R3.3** — Retest и baseline.
-2. **R3.4** — CI-артефакты и уведомления.
-3. **L4.1** — Docker-лаборатория.
+1. **R3.4** — CI-артефакты и уведомления.
+2. **L4.1** — Docker-лаборатория.
+3. **L4.2** — E2E-сценарии.
 
 ## Журнал сессий
+
+### 2026-12-12 (R3.3)
+
+- Задача: R3.3 — Retest и baseline.
+- Статус: done.
+- Изменено: `lib/diff.js` (`compareWithBaseline`, статусы `new`/`open`/`regressed`/`fixed`, учёт `count` и метаданных baseline), `lib/export/baseline.js` (`compareBaseline`, `readBaselineDocument`), `lib/export/index.js` (retest возвращается и передаётся в JSON/SARIF, блокировка по новым и регрессировавшим critical/high), `lib/export/json.js`/`lib/export/sarif.js` (блок `retest`), `lib/report.js` (раздел «Ретест по baseline», бейдж «Регрессия», baseline-счётчики в executive summary), `web_scanner.js` (retest в `summary.json` и лог), `tests/diff.test.js` (+3), `tests/export.test.js` (+1), `tests/report.test.js` (+1), `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 242/242; `npm run check` — см. ниже.
+- Следующий шаг: **R3.4 — CI-артефакты и уведомления**.
+- Блокеры: нет.
+- Примечание: ретест по baseline имеет приоритет над diff прошлого прогона в карточках находок. `open` — известная находка без роста критичности, `regressed` — критичность выросла относительно любой записи baseline с тем же id, `fixed` — запись baseline исчезла из текущего прогона. В экспорт при наличии baseline попадают только `new` + `regressed`; `summary.json` и HTML содержат полный список. Метаданные baseline (`generatedAt`, `domain`, `version`) сохраняются для отчёта.
 
 ### 2026-12-12 (R3.2)
 

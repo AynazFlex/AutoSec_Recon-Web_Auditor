@@ -123,6 +123,7 @@ let scanSummary = {
     checks: null,
     findings: [],
     diff: null,
+    retest: null,
 };
 
 if (fs.existsSync(SUMMARY_JSON_PATH)) {
@@ -1208,6 +1209,10 @@ async function main() {
         );
     }
 
+    // Не переносим retest из summary.json предыдущего прогона: статусы
+    // пересчитываются относительно baseline в текущем запуске.
+    scanSummary.retest = null;
+
     fs.writeFileSync(
         SUMMARY_JSON_PATH,
         JSON.stringify(scanSummary, null, 2),
@@ -1247,9 +1252,17 @@ async function main() {
             );
         } else {
             console.log(
-                `\x1b[36m[*] Baseline:\x1b[0m известно ${exportResult.baseline.known}, новых ${exportResult.baseline.new}`
+                `\x1b[36m[*] Baseline:\x1b[0m известно ${exportResult.baseline.known}, новых ${exportResult.baseline.new}, регрессий ${exportResult.baseline.regressed ?? 0}, исправлено ${exportResult.baseline.fixed ?? 0}`
             );
         }
+    }
+    if (exportResult.retest) {
+        scanSummary.retest = exportResult.retest;
+        fs.writeFileSync(
+            SUMMARY_JSON_PATH,
+            JSON.stringify(scanSummary, null, 2),
+            "utf-8"
+        );
     }
     if (exportResult.files.json) {
         console.log(
