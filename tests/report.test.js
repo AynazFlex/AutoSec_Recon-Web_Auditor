@@ -277,3 +277,134 @@ test("renderReport рисует диаграммы на основе наход�
     assert.ok(html.includes("legend-value\">1</span>"));
     assert.ok(html.includes("bar-fill"));
 });
+
+test("renderReport v2 строит executive summary с рисками и действиями", () => {
+    const html = renderReport(maliciousSummary());
+
+    assert.ok(html.includes("Executive summary"));
+    assert.ok(html.includes("Итоговая оценка"));
+    assert.ok(html.includes("Критический риск"));
+    assert.ok(html.includes("Главные риски"));
+    assert.ok(html.includes("Что делать в первую очередь"));
+    assert.ok(html.includes("Охват:"));
+});
+
+test("renderReport v2 показывает бизнес-влияние, CVSS и воспроизведение", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [
+            {
+                id: "tls.expired",
+                title: "Истёк сертификат",
+                severity: "high",
+                category: "tls",
+                cvss: 8.1,
+                evidence: "https://example.com: сертификат истёк",
+                request: "GET https://example.com/",
+                remediation: "Обновите сертификат.",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("Бизнес-влияние:"));
+    assert.ok(html.includes("Высокое влияние"));
+    assert.ok(html.includes("перехвата трафика"));
+    assert.ok(html.includes("CVSS 8.1 (High)"));
+    assert.ok(html.includes("Воспроизведение"));
+    assert.ok(html.includes("Повторить запрос"));
+    assert.ok(html.includes("Обновите сертификат."));
+});
+
+test("renderReport v2 показывает retest-статусы новой, открытой и исправленной находки", () => {
+    const finding = {
+        id: "headers.csp",
+        title: "Нет CSP",
+        severity: "medium",
+        category: "headers",
+        evidence: "CSP отсутствует",
+    };
+    const diff = {
+        counts: { added: 1, fixed: 1, persisting: 1 },
+        added: [finding],
+        fixed: [{ ...finding, id: "headers.hsts", title: "Нет HSTS" }],
+        persisting: [],
+    };
+
+    const html = renderReport({
+        domain: "example.com",
+        findings: [finding],
+        diff,
+    });
+
+    assert.ok(html.includes("Повторная проверка: Новая"));
+    assert.ok(html.includes("Исчезли / исправлены"));
+    assert.ok(html.includes("Статус retest"));
+});
+
+test("renderReport v2 помечает находку как открытую при совпадении с прошлым прогоном", () => {
+    const finding = {
+        id: "headers.csp",
+        title: "Нет CSP",
+        severity: "medium",
+        category: "headers",
+        evidence: "CSP отсутствует",
+    };
+    const html = renderReport({
+        domain: "example.com",
+        findings: [finding],
+        diff: {
+            counts: { added: 0, fixed: 0, persisting: 1 },
+            added: [],
+            fixed: [],
+            persisting: [finding],
+        },
+    });
+
+    assert.ok(html.includes("Повторная проверка: Открыта"));
+});
+
+test("renderReport v2 без diff помечает retest как «нет сравнения»", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [
+            {
+                id: "x",
+                title: "X",
+                severity: "low",
+                category: "other",
+                evidence: "e",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("Повторная проверка: Нет сравнения"));
+    assert.ok(html.includes("предыдущий прогон не найден"));
+});
+
+test("renderReport v2 экранирует reproduction и не делает ссылки из javascript:", () => {
+    const payload = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [
+            {
+                id: "x",
+                title: "X",
+                severity: "high",
+                category: "other",
+                reproduction: payload,
+                references: ["javascript:alert(1)"],
+            },
+        ],
+    });
+
+    assert.ok(!html.includes(payload));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+    assert.ok(!html.includes('href="javascript:'));
+});
+
+test("renderReport v2 для пустого отчёта объясняет отсутствие находок", () => {
+    const html = renderReport({ domain: "example.com", findings: [] });
+
+    assert.ok(html.includes("Риск не выявлен"));
+    assert.ok(html.includes("ручной пентест"));
+});
