@@ -309,6 +309,52 @@ test("CLI настраивает фреймворк проверок", () => {
     assert.equal(config.checks.active, true);
 });
 
+test("notify выключен по умолчанию и настраивается CLI/конфигом", () => {
+    const defaults = loadConfig(missingConfig);
+
+    assert.equal(defaults.notify.enabled, false);
+    assert.equal(defaults.notify.policy, "blocking");
+    assert.equal(defaults.notify.timeoutMs, 10000);
+    assert.equal(defaults.notify.maxFindings, 10);
+    assert.deepEqual(defaults.notify.webhook, { url: "", headers: {} });
+
+    const config = loadConfig({
+        ...missingConfig,
+        notify: true,
+        "notify-policy": "always",
+    });
+    assert.equal(config.notify.enabled, true);
+    assert.equal(config.notify.policy, "always");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-notify-"));
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+            notify: {
+                enabled: true,
+                webhook: {
+                    url: "https://hooks.example.test/x",
+                    headers: { "X-Token": "secret" },
+                },
+                telegram: { botToken: "1:abc", chatId: "-100" },
+            },
+        }),
+        "utf-8"
+    );
+
+    const fromFile = loadConfig({ config: configPath });
+    assert.equal(fromFile.notify.enabled, true);
+    assert.equal(fromFile.notify.policy, "blocking");
+    assert.equal(
+        fromFile.notify.webhook.headers["X-Token"],
+        "secret"
+    );
+    assert.equal(fromFile.notify.telegram.chatId, "-100");
+
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));

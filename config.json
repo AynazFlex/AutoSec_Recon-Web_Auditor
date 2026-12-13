@@ -100,5 +100,19 @@
   "output": {
     "formats": ["html"],
     "baseline": ""
+  },
+  "notify": {
+    "enabled": false,
+    "policy": "blocking",
+    "timeoutMs": 10000,
+    "maxFindings": 10,
+    "webhook": {
+      "url": "",
+      "headers": {}
+    },
+    "telegram": {
+      "botToken": "",
+      "chatId": ""
+    }
   }
 }

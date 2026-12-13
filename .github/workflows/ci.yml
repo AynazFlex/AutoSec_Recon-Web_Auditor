@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -15,3 +18,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+
+  artifacts:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Локальный стенд, baseline, artifacts.json и webhook-уведомление.
+      # Скрипт сам проверяет exit 0/1 и не требует внешней сети.
+      - name: Demo scan: artifacts, baseline and notifications
+        run: npm run demo:ci
+      - name: Upload HTML/JSON/SARIF and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autosec-ci-artifacts
+          path: ci-artifacts/
+          retention-days: 7

@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2) и R3.3 (retest и baseline) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline) и R3.4 (CI-артефакты и уведомления) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **R3.4 — CI-артефакты и уведомления** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **L4.1 — Docker-лаборатория** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -40,6 +40,7 @@
 - Офлайн-отчёт: убраны CDN Tailwind/Chart.js, CSS и SVG-диаграммы встроены в HTML.
 - Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
 - R3.3 (`lib/diff.js`, `lib/export/baseline.js`, `lib/export/index.js`, `lib/report.js`): `compareWithBaseline` сравнивает текущий прогон со статическим baseline по id с учётом `count`; статусы `new`/`open`/`regressed`/`fixed`, рост критичности — регрессия; `retest` возвращается экспортом и попадает в `summary.json`/JSON/SARIF; в HTML-отчёте — раздел «Ретест по baseline», бейджи и счётчики в executive summary; CI блокируется на новых и регрессировавших critical/high.
+- R3.4 (`lib/export/artifacts.js`, `lib/notify.js`, `web_scanner.js`, `scanner.js`, `.github/workflows/ci.yml`, `scripts/ci-demo.js`): `artifacts.json` перечисляет HTML/JSON/SARIF/summary с относительным путём, размером и SHA-256 (файлы вне `run_*` отбрасываются); `blocking` (новые/регрессировавшие critical/high) возвращает exit 1 и в веб-сканере, и в recon; уведомления webhook/Telegram опциональны (`notify.enabled`, policy `blocking`/`always`, env `AUTOSEC_*`), payload содержит только сводку/retest и верхние находки без evidence, request/response и секретов, webhook-редиректы запрещены, ошибки доставки не роняют скан; CI job `artifacts` запускает `npm run demo:ci` (локальный стенд, чистый прогон exit 0 → CORS high exit 1 → webhook) и публикует `ci-artifacts/`.
 - F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
 - Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
 - D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
@@ -59,13 +60,14 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (237 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence и Report v2 на локальном стенде; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (254 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов и webhook/Telegram-уведомления; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
 ```bash
 npm run check   # test + syntax + bash -n + audit
 npm test
+npm run demo:ci # локальный CI-прогон: артефакты, baseline, blocking, webhook
 node --check scanner.js
 node --check web_scanner.js
 bash -n run.sh
@@ -108,10 +110,13 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/checks/helpers.js` — разбор заголовков/cookie/CSP, сбор query-кандидатов и стабильные id.
 - `lib/auth.js` — auth-профили: normalizeAuth/profile, token→Bearer, getAuthProfiles, resolveAuthProfile, сравнение ролей.
 - `lib/diff.js` — compareFindings, findPreviousRunDir.
+- `lib/notify.js` — webhook/Telegram-уведомления: безопасный payload, policy, env-настройки, доставка без падения скана.
 - `lib/export/json.js` — стабильный JSON-экспорт находок.
 - `lib/export/sarif.js` — SARIF 2.1.0 для CI.
 - `lib/export/baseline.js` — baseline-снимок, сравнение для retest, фильтрация известных находок, blocking-проверка.
+- `lib/export/artifacts.js` — `artifacts.json`: пути, размеры и SHA-256 HTML/JSON/SARIF для CI.
 - `lib/export/index.js` — запись `findings.json`/`findings.sarif`, bootstrap baseline и возврат retest-статусов.
+- `scripts/ci-demo.js` — локальный демонстрационный CI-прогон с baseline, блокировкой и webhook.
 - `lib/config.js` — конфиг + CLI.
 - `wordlists/common.txt` — базовый словарь.
 - `tests/` — unit-тесты (`tests/fixtures/export/` — golden-фикстуры).
@@ -121,11 +126,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **R3.4** — CI-артефакты и уведомления.
-2. **L4.1** — Docker-лаборатория.
-3. **L4.2** — E2E-сценарии.
+1. **L4.1** — Docker-лаборатория.
+2. **L4.2** — E2E-сценарии.
+3. Закрыть оставшиеся пункты roadmap и провести финальный аудит.
 
 ## Журнал сессий
+
+### 2026-12-13 (R3.4)
+
+- Задача: R3.4 — CI-артефакты и уведомления.
+- Статус: done.
+- Изменено: `lib/export/artifacts.js` (новый: `buildArtifactManifest`/`writeArtifactManifest`, относительные пути, размер, SHA-256, status/blocking/counts/retest), `lib/notify.js` (новый: `buildNotificationPayload`, `formatNotificationText`, `resolveNotifySettings`, `sendWebhook`, `sendTelegram`, `sendNotifications`, `notifyRun`, `normalizeNotifyConfig`; policy `blocking`/`always`, env `AUTOSEC_*`, redaction и запрет редиректов), `lib/config.js` / `config.json` (`notify`, флаги `--notify`/`--notify-policy`), `web_scanner.js` и `scanner.js` (манифест артефактов, уведомления, exit 1 на blocking), `.github/workflows/ci.yml` (job `artifacts` + upload-artifact), `scripts/ci-demo.js` (новый), `package.json` (`demo:ci`), `tests/artifacts.test.js` (новый), `tests/notify.test.js` (новый), `tests/config.test.js` (+1), `.gitignore`, `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 254/254; `npm run demo:ci` — чистый прогон exit 0 (4 файла), blocked-прогон exit 1 (CORS high + 1 webhook); `npm run check` — см. ниже.
+- Следующий шаг: **L4.1 — Docker-лаборатория**.
+- Блокеры: нет.
+- Примечание: `artifacts.json` не содержит абсолютных путей и не ссылается на файлы вне каталога прогона. Уведомления по умолчанию выключены; для включения нужен явный `notify.enabled`/`AUTOSEC_NOTIFY=1` и хотя бы один канал. Payload не содержит evidence/request/response, а webhook-редиректы запрещены; ошибки доставки логируются без URL и токенов. В CI job `artifacts` не использует внешнюю сеть и не отправляет настоящие Telegram-сообщения.
 
 ### 2026-12-12 (R3.3)
 

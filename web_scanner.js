@@ -41,6 +41,8 @@ import {
 } from "./lib/checks/index.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
 import { writeExports } from "./lib/export/index.js";
+import { writeArtifactManifest } from "./lib/export/artifacts.js";
+import { notifyRun } from "./lib/notify.js";
 import {
     parseCli,
     loadConfig,
@@ -1238,6 +1240,16 @@ async function main() {
         return 1;
     }
 
+    // retest должен попасть и в summary.json, и в HTML-отчёт.
+    if (exportResult.retest) {
+        scanSummary.retest = exportResult.retest;
+        fs.writeFileSync(
+            SUMMARY_JSON_PATH,
+            JSON.stringify(scanSummary, null, 2),
+            "utf-8"
+        );
+    }
+
     if (config.output.formats.includes("html")) {
         fs.writeFileSync(reportPath, renderReport(scanSummary), "utf-8");
         console.log(
@@ -1256,14 +1268,6 @@ async function main() {
             );
         }
     }
-    if (exportResult.retest) {
-        scanSummary.retest = exportResult.retest;
-        fs.writeFileSync(
-            SUMMARY_JSON_PATH,
-            JSON.stringify(scanSummary, null, 2),
-            "utf-8"
-        );
-    }
     if (exportResult.files.json) {
         console.log(
             `\x1b[36m[*] JSON-экспорт:\x1b[0m ${exportResult.files.json}`
@@ -1272,6 +1276,98 @@ async function main() {
     if (exportResult.files.sarif) {
         console.log(
             `\x1b[36m[*] SARIF-экспорт:\x1b[0m ${exportResult.files.sarif}`
+        );
+    }
+
+    const severityCounts = {
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        info: 0,
+    };
+    for (const finding of scanSummary.findings) {
+        if (Object.hasOwn(severityCounts, finding.severity)) {
+            severityCounts[finding.severity] += 1;
+        }
+    }
+
+    let artifactResult = null;
+    try {
+        artifactResult = writeArtifactManifest({
+            runDir: RUN_DIR,
+            files: [
+                { kind: "html", path: reportPath },
+                { kind: "json", path: exportResult.files.json },
+                { kind: "sarif", path: exportResult.files.sarif },
+                { kind: "summary", path: SUMMARY_JSON_PATH },
+            ].filter((file) => typeof file.path === "string" && file.path),
+            target: { domain: TARGET_DOMAIN, url: baseUrl },
+            blocking: exportResult.blocking,
+            counts: {
+                total: scanSummary.findings.length,
+                bySeverity: severityCounts,
+            },
+            retest: exportResult.retest
+                ? {
+                    counts: exportResult.retest.counts,
+                    baseline: exportResult.retest.baseline,
+                }
+                : null,
+        });
+        console.log(
+            `\x1b[36m[*] Манифест артефактов:\x1b[0m ${artifactResult.path} (${artifactResult.manifest.files.length} файлов)`
+        );
+    } catch (err) {
+        console.warn(
+            `\x1b[33m[!] Не удалось записать artifacts.json: ${err.message}\x1b[0m`
+        );
+    }
+
+    try {
+        const notification = await notifyRun({
+            summary: scanSummary,
+            exportResult,
+            config: config.notify,
+            artifacts: artifactResult?.manifest ?? null,
+            targetUrl: baseUrl,
+        });
+
+        for (const result of notification.delivery.results) {
+            if (result.ok) {
+                console.log(
+                    `\x1b[36m[*] Уведомление ${result.channel}: отправлено\x1b[0m`
+                );
+            } else {
+                console.warn(
+                    `\x1b[33m[!] Уведомление ${result.channel}: ${result.error}\x1b[0m`
+                );
+            }
+        }
+        if (
+            !notification.delivery.enabled &&
+            (config.notify.enabled ||
+                /^(?:1|true|yes|on)$/i.test(
+                    process.env.AUTOSEC_NOTIFY || ""
+                ))
+        ) {
+            console.warn(
+                "\x1b[33m[!] Уведомления включены, но webhook/Telegram не настроены\x1b[0m"
+            );
+        }
+        if (
+            notification.delivery.enabled &&
+            notification.delivery.skipped.some(
+                (entry) => entry.reason === "policy"
+            )
+        ) {
+            console.log(
+                "\x1b[36m[*] Уведомления пропущены: policy=blocking, новых critical/high нет\x1b[0m"
+            );
+        }
+    } catch (err) {
+        console.warn(
+            `\x1b[33m[!] Не удалось отправить уведомления: ${err.message}\x1b[0m`
         );
     }
 

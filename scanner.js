@@ -19,6 +19,8 @@ import {
     minutesToMs,
 } from "./lib/config.js";
 import { writeExports } from "./lib/export/index.js";
+import { writeArtifactManifest } from "./lib/export/artifacts.js";
+import { notifyRun } from "./lib/notify.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -537,14 +539,14 @@ async function main() {
     logStream?.end();
     saveSummary();
 
+    let exportResult;
     try {
-        const exportResult = writeExports({
+        exportResult = writeExports({
             summary: scanSummary,
             runDir: RUN_DIR,
             formats: config.output.formats,
             baselinePath: config.output.baseline,
             domain: TARGET_DOMAIN,
-            createBaselineIfMissing: false,
         });
         if (exportResult.files.json) {
             console.log(
@@ -556,9 +558,101 @@ async function main() {
                 `\x1b[36m[*] SARIF-экспорт:\x1b[0m ${exportResult.files.sarif}`
             );
         }
+        if (exportResult.retest) {
+            scanSummary.retest = exportResult.retest;
+            saveSummary();
+        }
     } catch (err) {
         console.error(
             `\x1b[31m[-] Не удалось сформировать экспорт: ${err.message}\x1b[0m`
+        );
+        return 1;
+    }
+
+    const severityCounts = {
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        info: 0,
+    };
+    for (const finding of scanSummary.findings) {
+        if (Object.hasOwn(severityCounts, finding.severity)) {
+            severityCounts[finding.severity] += 1;
+        }
+    }
+
+    let artifactResult = null;
+    try {
+        artifactResult = writeArtifactManifest({
+            runDir: RUN_DIR,
+            files: [
+                { kind: "json", path: exportResult.files.json },
+                { kind: "sarif", path: exportResult.files.sarif },
+                { kind: "summary", path: SUMMARY_JSON_PATH },
+            ].filter((file) => typeof file.path === "string" && file.path),
+            target: { domain: TARGET_DOMAIN },
+            blocking: exportResult.blocking,
+            counts: {
+                total: scanSummary.findings.length,
+                bySeverity: severityCounts,
+            },
+            retest: exportResult.retest
+                ? {
+                    counts: exportResult.retest.counts,
+                    baseline: exportResult.retest.baseline,
+                }
+                : null,
+        });
+        console.log(
+            `\x1b[36m[*] Манифест артефактов:\x1b[0m ${artifactResult.path} (${artifactResult.manifest.files.length} файлов)`
+        );
+    } catch (err) {
+        console.warn(
+            `\x1b[33m[!] Не удалось записать artifacts.json: ${err.message}\x1b[0m`
+        );
+    }
+
+    try {
+        const notification = await notifyRun({
+            summary: scanSummary,
+            exportResult,
+            config: config.notify,
+            artifacts: artifactResult?.manifest ?? null,
+            targetUrl: `https://${TARGET_DOMAIN}`,
+        });
+
+        for (const result of notification.delivery.results) {
+            if (result.ok) {
+                console.log(
+                    `\x1b[36m[*] Уведомление ${result.channel}: отправлено\x1b[0m`
+                );
+            } else {
+                console.warn(
+                    `\x1b[33m[!] Уведомление ${result.channel}: ${result.error}\x1b[0m`
+                );
+            }
+        }
+        if (
+            !notification.delivery.enabled &&
+            (config.notify.enabled ||
+                /^(?:1|true|yes|on)$/i.test(
+                    process.env.AUTOSEC_NOTIFY || ""
+                ))
+        ) {
+            console.warn(
+                "\x1b[33m[!] Уведомления включены, но webhook/Telegram не настроены\x1b[0m"
+            );
+        }
+    } catch (err) {
+        console.warn(
+            `\x1b[33m[!] Не удалось отправить уведомления: ${err.message}\x1b[0m`
+        );
+    }
+
+    if (exportResult.blocking) {
+        console.error(
+            "\x1b[31m[!] Обнаружены новые critical/high находки относительно baseline.\x1b[0m"
         );
         return 1;
     }

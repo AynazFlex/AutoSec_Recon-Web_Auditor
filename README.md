@@ -58,7 +58,8 @@
 * Отчёт открывается офлайн и пригоден для передачи заказчику одним файлом.
 * Сравнение с предыдущим прогоном: новые, исчезнувшие и сохранившиеся находки + `diff.json`; статусы используются в executive summary и карточках находок.
 * **Ретест по baseline**: статусы `new` / `open` / `regressed` / `fixed`, раздел «Ретест по baseline» в HTML, `retest` в `summary.json` и JSON/SARIF-экспорте; рост критичности известной находки считается регрессией, а не новой находкой.
-* Машиночитаемый экспорт: стабильный `findings.json`, SARIF 2.1.0 и baseline для CI (`--format`, `--baseline`).
+* Машиночитаемый экспорт: стабильный `findings.json`, SARIF 2.1.0 и baseline для CI (`--format`, `--baseline`); `artifacts.json` описывает HTML/JSON/SARIF с размером и SHA-256 для upload-artifact.
+* Опциональные уведомления о блокировке: webhook и/или Telegram, только сводка и верхние находки без evidence, `request`/`response` и секретов.
 * Автоматическое открытие отчета в браузере по завершении сканирования (macOS и Linux).
 
 ---
@@ -299,11 +300,59 @@ node scanner.js example.com --config ./configs/aggressive.json
 ./run.sh example.com --active
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--check`, `--dry-run`, `--active`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--notify`, `--notify-policy`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--check`, `--dry-run`, `--active`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
 `--baseline <path>` фильтрует известные находки в JSON/SARIF-экспорте и управляет кодом возврата: если файла нет, он создаётся из текущего прогона; если есть — новые и регрессировавшие `critical`/`high` дают код `1` (для CI), а известные находки без роста критичности не считаются регрессией. Сравнение с baseline даёт статусы `new` (нет в baseline), `open` (известна), `regressed` (критичность выросла) и `fixed` (исчезла); они попадают в раздел «Ретест по baseline» HTML-отчёта, `summary.json` и блок `retest` экспорта. `summary.json` и HTML-отчёт всегда содержат полный список находок, а в `findings.json`/`findings.sarif` при наличии baseline попадают только новые и регрессировавшие находки.
+
+### CI-артефакты и уведомления
+
+Каждый прогон дополнительно пишет `artifacts.json` — манифест для CI:
+
+```json
+{
+  "schemaVersion": "1.0",
+  "status": "blocked",
+  "blocking": true,
+  "counts": { "total": 9, "bySeverity": { "critical": 0, "high": 2 } },
+  "files": [
+    { "kind": "html", "path": "report.html", "bytes": 12345, "sha256": "…" },
+    { "kind": "json", "path": "findings.json", "bytes": 6789, "sha256": "…" },
+    { "kind": "sarif", "path": "findings.sarif", "bytes": 4321, "sha256": "…" }
+  ]
+}
+```
+
+В манифест попадают только существующие файлы внутри каталога прогона; абсолютные пути и файлы вне `run_*` отбрасываются. `status` равен `blocked`, когда новые или регрессировавшие `critical`/`high` должны уронить CI. Готовый workflow `.github/workflows/ci.yml` (job `artifacts`) запускает `npm run demo:ci`: локальный стенд без внешней сети, baseline, чистый прогон с кодом `0`, прогон с новой CORS high-находкой и кодом `1`, затем `actions/upload-artifact@v4` публикует `ci-artifacts/` (HTML/JSON/SARIF и `artifacts.json`).
+
+Уведомления опциональны и выключены по умолчанию. Включаются секцией `notify` в `config.local.json` (не коммитить секреты) или переменными окружения:
+
+```json
+"notify": {
+  "enabled": true,
+  "policy": "blocking",
+  "timeoutMs": 10000,
+  "maxFindings": 10,
+  "webhook": {
+    "url": "https://hooks.example.test/autosec",
+    "headers": { "Authorization": "Bearer <token>" }
+  },
+  "telegram": { "botToken": "<token>", "chatId": "<chat>" }
+}
+```
+
+```bash
+AUTOSEC_NOTIFY=1 \
+AUTOSEC_NOTIFY_POLICY=blocking \
+AUTOSEC_WEBHOOK_URL=https://hooks.example.test/autosec \
+AUTOSEC_WEBHOOK_HEADERS='{"Authorization":"Bearer <token>"}' \
+AUTOSEC_TELEGRAM_BOT_TOKEN=<token> \
+AUTOSEC_TELEGRAM_CHAT_ID=<chat> \
+node web_scanner.js example.com --format html,json,sarif --baseline baseline.json
+```
+
+`policy: blocking` отправляет уведомление только при новых/регрессировавших `critical`/`high`, `always` — после каждого скана. Payload содержит `event`, `status`, `blocking`, счётчики, `retest`, baseline-сводку, верхние находки (`id`/`title`/`severity`/`category`/`status`) и список артефактов. Evidence, `request`/`response`, PoC, cookie и токены не отправляются; webhook-редиректы запрещены, а ошибки доставки не роняют скан и не раскрывают URL/токен в логах. `npm run demo:ci` проверяет и уведомление через локальный webhook.
 
 `--check <ids>` запускает только перечисленные проверки (через запятую), `--dry-run` показывает выбранные проверки без единого запроса, `--active` разрешает проверки с `active: true`. Пассивные проверки выполняются по умолчанию; результат и evidence сохраняются в `checks.json`. Evidence проходит через `lib/evidence.js`: заголовки `Authorization`/`Cookie`/`Set-Cookie`, значения query-параметров вроде `token`/`password`/`api_key`, Bearer/JWT, приватные ключи, e-mail и телефоны маскируются; тело ответа обрезается, а скриншоты ограничены по типу и размеру.
 
@@ -431,6 +480,7 @@ scans/
         ├── diff.json                     # Новые/исчезнувшие/сохранившиеся находки
         ├── findings.json                 # Стабильный JSON-экспорт (--format json)
         ├── findings.sarif                # SARIF 2.1.0 для CI (--format sarif)
+        ├── artifacts.json                # Манифест CI-артефактов: пути, размеры, SHA-256
         └── report.html                   # Интерактивный HTML-дашборд
 ```
 
@@ -454,8 +504,11 @@ scans/
 │   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2-C2.7
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами и с baseline
-│   ├── export/         # JSON, SARIF 2.1.0 и baseline/retest для CI
+│   ├── notify.js       # Webhook/Telegram-уведомления: payload, policy, env, безопасная доставка
+│   ├── export/         # JSON, SARIF 2.1.0, baseline/retest и artifacts.json для CI
 │   └── report.js       # Рендер HTML-отчёта
+├── scripts/
+│   └── ci-demo.js      # Демонстрационный CI-прогон: артефакты, baseline и webhook
 ├── wordlists/
 │   └── common.txt      # Базовый словарь для ffuf
 ├── tests/              # Тесты node:test
