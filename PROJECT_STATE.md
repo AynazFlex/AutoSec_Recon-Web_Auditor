@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline) и R3.4 (CI-артефакты и уведомления) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline), R3.4 (CI-артефакты и уведомления) и L4.1 (Docker-лаборатория) закрыты, тесты и CI, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: **L4.1 — Docker-лаборатория** из `PENTEST_ROADMAP.md`.
+- Текущий фокус: **L4.2 — E2E-сценарии** из `PENTEST_ROADMAP.md`.
 
 ## Что уже сделано
 
@@ -41,6 +41,7 @@
 - Экспорт F0.3 (`lib/export/`): стабильный `findings.json` (`schemaVersion`, counts, отсортированные Finding v2), SARIF 2.1.0 (`findings.sarif`), baseline с фильтрацией известных находок; флаги `--format html,json,sarif` и `--baseline <path>`; новые critical/high роняют CI только при наличии baseline.
 - R3.3 (`lib/diff.js`, `lib/export/baseline.js`, `lib/export/index.js`, `lib/report.js`): `compareWithBaseline` сравнивает текущий прогон со статическим baseline по id с учётом `count`; статусы `new`/`open`/`regressed`/`fixed`, рост критичности — регрессия; `retest` возвращается экспортом и попадает в `summary.json`/JSON/SARIF; в HTML-отчёте — раздел «Ретест по baseline», бейджи и счётчики в executive summary; CI блокируется на новых и регрессировавших critical/high.
 - R3.4 (`lib/export/artifacts.js`, `lib/notify.js`, `web_scanner.js`, `scanner.js`, `.github/workflows/ci.yml`, `scripts/ci-demo.js`): `artifacts.json` перечисляет HTML/JSON/SARIF/summary с относительным путём, размером и SHA-256 (файлы вне `run_*` отбрасываются); `blocking` (новые/регрессировавшие critical/high) возвращает exit 1 и в веб-сканере, и в recon; уведомления webhook/Telegram опциональны (`notify.enabled`, policy `blocking`/`always`, env `AUTOSEC_*`), payload содержит только сводку/retest и верхние находки без evidence, request/response и секретов, webhook-редиректы запрещены, ошибки доставки не роняют скан; CI job `artifacts` запускает `npm run demo:ci` (локальный стенд, чистый прогон exit 0 → CORS high exit 1 → webhook) и публикует `ci-artifacts/`.
+- L4.1 (`lab/docker-compose.yml`, `lab/Caddyfile`, `lab/lab-manifest.json`, `lab/README.md`, `scripts/lab-smoke.js`, `tests/lab.test.js`, `package.json`): Docker-лаборатория с Juice Shop `v20.5.0`, DVWA (digest-pinned) + MariaDB `10.11.20`, локальным HTTPS через Caddy `2.11.9` с внутренним CA и профилем `crapi` для OWASP crAPI `1.1.6-rc8` + MailHog; все версии закреплены; приложения живут в `internal`-сетях без egress, а Caddy — единственная опубликованная точка входа на `127.0.0.1` (3000/4280/8443/8888/8025) и проксирует Juice Shop/DVWA/crAPI/MailHog; `default_sni 127.0.0.1` чинит TLS-handshake для клиентов без SNI, healthcheck Juice Shop использует `/nodejs/bin/node`, crAPI получает обязательные `SMTP_*` и `CHATBOT_SERVICE`; `npm run lab:up`/`lab:up:full`/`lab:down`; `npm run lab:smoke` параллельно проверяет статус и маркер endpoints из манифеста, принимает только self-signed HTTPS лаборатории; статические тесты compose/манифеста и поведенческие тесты smoke не требуют Docker; `lab/README.md` описывает первичную настройку DVWA/crAPI, запуск сканера через `SCAN_BASE_URL`, `--active` только по локальному стенду, сброс данных и troubleshooting.
 - F0.4: единая проверка `npm run check` (тесты + синтаксис + `bash -n` + `npm audit`), GitHub Actions использует её же.
 - Аудит F0.1/F0.2: строгая валидация CVSS, TLS-цели фильтруются по scope, глобальный лимит тела ответа, auth только по strict TLS (lenient — явный `--insecure-auth-tls`).
 - D1.1 (`lib/auth.js`): профили `guest`/`user`/`admin` (и любые именованные) с cookie/headers/token; `token` — сокращение для `Authorization: Bearer`; активный профиль `auth.profile` / `--auth-profile`; изоляция профилей в HTTP-клиенте (`authProfiles`, `profile` на запрос); сравнение ответов по ролям (`compareRoleResponses`) и info-находки при различии статусов; сохранён backward-compatible профиль `default`.
@@ -60,7 +61,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (254 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов и webhook/Telegram-уведомления; CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (260 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -68,8 +69,10 @@
 npm run check   # test + syntax + bash -n + audit
 npm test
 npm run demo:ci # локальный CI-прогон: артефакты, baseline, blocking, webhook
+npm run lab:up && npm run lab:smoke  # Docker-лаборатория (нужен запущенный Docker)
 node --check scanner.js
 node --check web_scanner.js
+node --check scripts/lab-smoke.js
 bash -n run.sh
 npm audit --omit=dev
 ```
@@ -117,6 +120,11 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/export/artifacts.js` — `artifacts.json`: пути, размеры и SHA-256 HTML/JSON/SARIF для CI.
 - `lib/export/index.js` — запись `findings.json`/`findings.sarif`, bootstrap baseline и возврат retest-статусов.
 - `scripts/ci-demo.js` — локальный демонстрационный CI-прогон с baseline, блокировкой и webhook.
+- `scripts/lab-smoke.js` — health-check Docker-лаборатории: профили `core`/`full`, статус и маркер, self-signed HTTPS.
+- `lab/docker-compose.yml` — стенд Juice Shop/DVWA/crAPI, закреплённые версии, loopback-порты, профиль `crapi`.
+- `lab/Caddyfile` — локальный HTTPS с внутренним CA Caddy.
+- `lab/lab-manifest.json` — endpoints, маркеры, версии и параметры скана для лаборатории.
+- `lab/README.md` — запуск стенда, настройка DVWA/crAPI, примеры сканирования и troubleshooting.
 - `lib/config.js` — конфиг + CLI.
 - `wordlists/common.txt` — базовый словарь.
 - `tests/` — unit-тесты (`tests/fixtures/export/` — golden-фикстуры).
@@ -126,11 +134,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 Полная очередь — в `PENTEST_ROADMAP.md`. Ближайшие три:
 
-1. **L4.1** — Docker-лаборатория.
-2. **L4.2** — E2E-сценарии.
-3. Закрыть оставшиеся пункты roadmap и провести финальный аудит.
+1. **L4.2** — E2E-сценарии на Docker-лаборатории.
+2. Закрыть оставшиеся пункты roadmap.
+3. Провести финальный аудит.
 
 ## Журнал сессий
+
+### 2026-12-13 (L4.1)
+
+- Задача: L4.1 — Docker-лаборатория.
+- Статус: done.
+- Изменено: `lab/docker-compose.yml` (новый: Juice Shop v20.5.0, DVWA + MariaDB, Caddy HTTPS, профиль `crapi` с OWASP crAPI 1.1.6-rc8 и MailHog; pinned-версии, loopback-порты, healthcheck'и, отдельные сети), `lab/Caddyfile` (новый: локальный HTTPS с `tls internal`), `lab/lab-manifest.json` (новый: endpoints/маркеры/версии/параметры скана), `lab/README.md` (новый: запуск, настройка DVWA/crAPI, примеры `SCAN_BASE_URL`, безопасность, troubleshooting), `scripts/lab-smoke.js` (новый: параллельный health-check, профили, `--json`, self-signed HTTPS только для лаборатории), `tests/lab.test.js` (новый: 6 тестов), `package.json` (`lab:up`, `lab:up:full`, `lab:down`, `lab:smoke`, `node --check` для smoke), `README.md`, `PENTEST_ROADMAP.md`, этот файл.
+- Проверки: `npm test` — 260/260; `npm run lab:smoke` — core 3/3; `npm run lab:smoke -- --profile full` — 5/5 (crAPI и MailHog); `docker compose -f lab/docker-compose.yml config --quiet` — OK; `SCAN_BASE_URL=https://127.0.0.1:8443 node web_scanner.js juice.local ...` — отчёт создан; `node --check scripts/lab-smoke.js` — OK; `npm run check` — см. ниже.
+- Следующий шаг: **L4.2 — E2E-сценарии**.
+- Блокеры: нет.
+- Примечание: лаборатория проверена реальным `docker compose up` (Docker Desktop 29.2.0): core и профиль `crapi` поднялись, все healthcheck'и зелёные, smoke прошёл. Во время прогона исправлены три runtime-проблемы: healthcheck Juice Shop вызывает `/nodejs/bin/node` (node нет в PATH образа), Caddy получает `default_sni 127.0.0.1` для клиентов без SNI (иначе TLS alert 80), crAPI identity требует `SMTP_*`, а crapi-web — `CHATBOT_SERVICE` (иначе nginx не стартует). Порты публикует только Caddy; приложения в `internal`-сетях без egress, что проверено DNS-запросом из контейнера. `lab:smoke` делает только GET и не запускает проверки; E2E-прогоны с findings — в L4.2. После проверки контейнеры остановлены; для повторного запуска — `npm run lab:up`.
 
 ### 2026-12-13 (R3.4)
 

@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Локальная лаборатория AutoSec: endpoints, ожидаемые ответы и версии.",
+  "profiles": {
+    "core": ["core"],
+    "full": ["core", "crapi"]
+  },
+  "services": [
+    {
+      "name": "juice-shop",
+      "composeService": "juice-shop",
+      "profile": "core",
+      "url": "http://127.0.0.1:3000/",
+      "expectStatus": [200],
+      "marker": "OWASP Juice Shop",
+      "version": "bkimminich/juice-shop:v20.5.0"
+    },
+    {
+      "name": "https",
+      "composeService": "https",
+      "profile": "core",
+      "url": "https://127.0.0.1:8443/",
+      "expectStatus": [200],
+      "marker": "OWASP Juice Shop",
+      "allowSelfSigned": true,
+      "version": "caddy:2.11.9-alpine"
+    },
+    {
+      "name": "dvwa",
+      "composeService": "dvwa",
+      "profile": "core",
+      "url": "http://127.0.0.1:4280/login.php",
+      "expectStatus": [200],
+      "marker": "DVWA",
+      "version": "ghcr.io/digininja/dvwa:1f36313"
+    },
+    {
+      "name": "crapi",
+      "composeService": "crapi-web",
+      "profile": "crapi",
+      "url": "http://127.0.0.1:8888/",
+      "expectStatus": [200],
+      "marker": "crAPI",
+      "version": "crapi/crapi-web:1.1.6-rc8"
+    },
+    {
+      "name": "crapi-mail",
+      "composeService": "crapi-mailhog",
+      "profile": "crapi",
+      "url": "http://127.0.0.1:8025/",
+      "expectStatus": [200],
+      "marker": "MailHog",
+      "version": "crapi/mailhog:1.1.6-rc8"
+    }
+  ],
+  "scan": {
+    "juice-shop": {
+      "domain": "juice.local",
+      "baseUrl": "http://127.0.0.1:3000",
+      "note": "HTTP-цель для пассивных и активных проверок."
+    },
+    "https": {
+      "domain": "juice.local",
+      "baseUrl": "https://127.0.0.1:8443",
+      "note": "Самоподписанный сертификат: сканер использует lenient TLS."
+    },
+    "dvwa": {
+      "domain": "dvwa.local",
+      "baseUrl": "http://127.0.0.1:4280",
+      "credentials": {
+        "username": "admin",
+        "password": "password",
+        "note": "Сначала выполните Create/Reset Database на /setup.php."
+      }
+    },
+    "crapi": {
+      "domain": "crapi.local",
+      "baseUrl": "http://127.0.0.1:8888",
+      "credentials": {
+        "username": "admin@example.com",
+        "password": "Admin!123",
+        "note": "Учётная запись администратора crAPI по умолчанию."
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+# Локальный HTTPS для лаборатории.
+#
+# Caddy выпускает сертификат от собственного внутреннего CA и хранит его в
+# volume caddy-data. Браузер покажет предупреждение, сканер использует
+# lenient TLS по умолчанию. Никакие ACME/Let's Encrypt запросы не выполняются.
+
+{
+	admin off
+	local_certs
+	# Клиенты, которые обращаются по IP без SNI (Node.js/axios), всё равно
+	# должны получить сертификат: Caddy подставляет этот SNI по умолчанию.
+	default_sni 127.0.0.1
+}
+
+# Caddy — единственная опубликованная точка входа. Приложения находятся во
+# внутренних сетях без egress; сюда приходят только запросы с loopback.
+
+http://:3000 {
+	reverse_proxy juice-shop:3000
+}
+
+http://:4280 {
+	reverse_proxy dvwa:80
+}
+
+# crAPI и MailHog доступны только при профиле `crapi`; без него Caddy
+# отвечает 502, но сама лаборатория остаётся рабочей.
+http://:8888 {
+	reverse_proxy crapi-web:80
+}
+
+http://:8025 {
+	reverse_proxy crapi-mailhog:8025
+}
+
+https://127.0.0.1:8443 {
+	tls internal
+	reverse_proxy juice-shop:3000
+}

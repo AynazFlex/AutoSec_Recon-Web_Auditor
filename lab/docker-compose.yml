@@ -1,0 +1,382 @@
+# AutoSec Lab — намеренно уязвимые приложения для локальных проверок.
+#
+# Безопасность:
+# - все порты опубликованы только на 127.0.0.1;
+# - сеть лаборатории не выходит наружу;
+# - не используйте эти контейнеры на публичных интерфейсах.
+#
+# Версии образов зафиксированы (тег или тег+digest). Не заменяйте их на
+# `latest`, иначе результаты E2E-прогонов перестанут воспроизводиться.
+#
+# core: Juice Shop, DVWA + MariaDB, локальный HTTPS (Caddy, self-signed).
+# crapi: полный стек OWASP crAPI, включается профилем `crapi`.
+
+name: autosec-lab
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v20.5.0
+    container_name: autosec-juice-shop
+    environment:
+      - NODE_ENV=production
+    networks:
+      - lab
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/nodejs/bin/node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/rest/admin/application-version').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  dvwa-db:
+    image: mariadb:10.11.20
+    container_name: autosec-dvwa-db
+    environment:
+      - MYSQL_ROOT_PASSWORD=dvwa
+      - MYSQL_DATABASE=dvwa
+      - MYSQL_USER=dvwa
+      - MYSQL_PASSWORD=p@ssw0rd
+    volumes:
+      - dvwa-db:/var/lib/mysql
+    networks:
+      - lab
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:1f36313@sha256:b988fc9b72c6e55fb410f1525cb897be4ab0854191ef3cdcc19bcb46a1c98391
+    container_name: autosec-dvwa
+    depends_on:
+      dvwa-db:
+        condition: service_healthy
+    environment:
+      - DB_SERVER=dvwa-db
+    networks:
+      - lab
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "php -r 'exit(@fsockopen(\"127.0.0.1\", 80) ? 0 : 1);'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  # Единственная точка входа. Caddy публикует порты на loopback и проксирует
+  # приложения, которые живут во внутренних сетях без выхода наружу.
+  # Локальный HTTPS использует сертификат внутреннего CA Caddy; сканер по
+  # умолчанию работает в lenient TLS, поэтому самоподписанный сертификат ожидаем.
+  https:
+    image: caddy:2.11.9-alpine
+    container_name: autosec-https
+    depends_on:
+      juice-shop:
+        condition: service_healthy
+      dvwa:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4280:4280"
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8888:8888"
+      - "127.0.0.1:8025:8025"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+      - lab
+      - crapi-lab
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8443"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # --- OWASP crAPI (профиль crapi) -----------------------------------------
+  # Официальный compose использует floating `latest`. Здесь все образы
+  # зафиксированы на 1.1.6-rc8 — последнем теге, доступном для всех
+  # компонентов. Чат-бот и ChromaDB исключены: они не нужны для проверки API
+  # и заметно увеличивают потребление памяти.
+
+  crapi-postgres:
+    image: postgres:14.25-alpine
+    container_name: autosec-crapi-postgres
+    profiles: ["crapi"]
+    command: ["postgres", "-c", "max_connections=500"]
+    environment:
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=crapisecretpassword
+      - POSTGRES_DB=crapi
+    volumes:
+      - crapi-postgres:/var/lib/postgresql/data
+    networks:
+      - crapi-lab
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d crapi"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  crapi-mongo:
+    image: mongo:4.4.30
+    container_name: autosec-crapi-mongo
+    profiles: ["crapi"]
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=admin
+      - MONGO_INITDB_ROOT_PASSWORD=crapisecretpassword
+    volumes:
+      - crapi-mongo:/data/db
+    networks:
+      - crapi-lab
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongo",
+          "--quiet",
+          "--username",
+          "admin",
+          "--password",
+          "crapisecretpassword",
+          "--authenticationDatabase",
+          "admin",
+          "--eval",
+          "db.adminCommand({ping:1}).ok",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  crapi-mailhog:
+    image: crapi/mailhog:1.1.6-rc8
+    container_name: autosec-crapi-mailhog
+    profiles: ["crapi"]
+    environment:
+      - MH_STORAGE=memory
+    networks:
+      - crapi-lab
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "8025"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  crapi-identity:
+    image: crapi/crapi-identity:1.1.6-rc8
+    container_name: autosec-crapi-identity
+    profiles: ["crapi"]
+    depends_on:
+      crapi-postgres:
+        condition: service_healthy
+      crapi-mongo:
+        condition: service_healthy
+      crapi-mailhog:
+        condition: service_healthy
+    environment:
+      - LOG_LEVEL=INFO
+      - DB_NAME=crapi
+      - DB_USER=admin
+      - DB_PASSWORD=crapisecretpassword
+      - DB_HOST=crapi-postgres
+      - DB_PORT=5432
+      - SERVER_PORT=8080
+      - ENABLE_SHELL_INJECTION=false
+      - ENABLE_LOG4J=false
+      - JWT_SECRET=crapi
+      - JWT_EXPIRATION=604800000
+      - MAILHOG_HOST=crapi-mailhog
+      - MAILHOG_PORT=1025
+      - MAILHOG_DOMAIN=example.com
+      - SMTP_HOST=smtp.example.com
+      - SMTP_PORT=587
+      - SMTP_EMAIL=user@example.com
+      - SMTP_PASS=xxxxxxxxxxxxxx
+      - SMTP_FROM=no-reply@example.com
+      - SMTP_AUTH=true
+      - SMTP_STARTTLS=true
+      - API_GATEWAY_URL=https://api.mypremiumdealership.com
+      - TLS_ENABLED=false
+      - TLS_KEYSTORE_TYPE=PKCS12
+      - TLS_KEYSTORE=classpath:certs/server.p12
+      - TLS_KEYSTORE_PASSWORD=passw0rd
+      - TLS_KEY_PASSWORD=passw0rd
+      - TLS_KEY_ALIAS=identity
+    networks:
+      - crapi-lab
+    healthcheck:
+      test: ["CMD", "/app/health.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  crapi-community:
+    image: crapi/crapi-community:1.1.6-rc8
+    container_name: autosec-crapi-community
+    profiles: ["crapi"]
+    depends_on:
+      crapi-postgres:
+        condition: service_healthy
+      crapi-mongo:
+        condition: service_healthy
+      crapi-identity:
+        condition: service_healthy
+    environment:
+      - LOG_LEVEL=INFO
+      - IDENTITY_SERVICE=crapi-identity:8080
+      - DB_NAME=crapi
+      - DB_USER=admin
+      - DB_PASSWORD=crapisecretpassword
+      - DB_HOST=crapi-postgres
+      - DB_PORT=5432
+      - SERVER_PORT=8087
+      - MONGO_DB_HOST=crapi-mongo
+      - MONGO_DB_PORT=27017
+      - MONGO_DB_USER=admin
+      - MONGO_DB_PASSWORD=crapisecretpassword
+      - MONGO_DB_NAME=crapi
+      - TLS_ENABLED=false
+    networks:
+      - crapi-lab
+    healthcheck:
+      test: ["CMD", "/app/health.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  crapi-workshop:
+    image: crapi/crapi-workshop:1.1.6-rc8
+    container_name: autosec-crapi-workshop
+    profiles: ["crapi"]
+    depends_on:
+      crapi-postgres:
+        condition: service_healthy
+      crapi-mongo:
+        condition: service_healthy
+      crapi-identity:
+        condition: service_healthy
+      crapi-community:
+        condition: service_healthy
+    environment:
+      - LOG_LEVEL=INFO
+      - IDENTITY_SERVICE=crapi-identity:8080
+      - DB_NAME=crapi
+      - DB_USER=admin
+      - DB_PASSWORD=crapisecretpassword
+      - DB_HOST=crapi-postgres
+      - DB_PORT=5432
+      - SERVER_PORT=8000
+      - MONGO_DB_HOST=crapi-mongo
+      - MONGO_DB_PORT=27017
+      - MONGO_DB_USER=admin
+      - MONGO_DB_PASSWORD=crapisecretpassword
+      - MONGO_DB_NAME=crapi
+      - SECRET_KEY=crapi
+      - API_GATEWAY_URL=https://api.mypremiumdealership.com
+      - TLS_ENABLED=false
+      - FILES_LIMIT=1000
+    networks:
+      - crapi-lab
+    healthcheck:
+      test: ["CMD", "/app/health.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  # Внутренний API-gateway. Имя совпадает с доменом из конфигурации crAPI,
+  # поэтому остальные сервисы находят его через DNS Docker.
+  api.mypremiumdealership.com:
+    image: crapi/gateway-service:1.1.6-rc8
+    container_name: autosec-crapi-gateway
+    profiles: ["crapi"]
+    networks:
+      - crapi-lab
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'echo -n \"GET / HTTP/1.1\\n\\n\" > /dev/tcp/127.0.0.1/443'",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
+  crapi-web:
+    image: crapi/crapi-web:1.1.6-rc8
+    container_name: autosec-crapi-web
+    profiles: ["crapi"]
+    depends_on:
+      crapi-identity:
+        condition: service_healthy
+      crapi-community:
+        condition: service_healthy
+      crapi-workshop:
+        condition: service_healthy
+      api.mypremiumdealership.com:
+        condition: service_healthy
+    environment:
+      - COMMUNITY_SERVICE=crapi-community:8087
+      - IDENTITY_SERVICE=crapi-identity:8080
+      - WORKSHOP_SERVICE=crapi-workshop:8000
+      # Чат-бот исключён из лаборатории: endpoint отвечает 502, остальной UI
+      # работает. Без этой переменной nginx в crapi-web не стартует.
+      - CHATBOT_SERVICE=127.0.0.1:5002
+      - MAILHOG_WEB_SERVICE=crapi-mailhog:8025
+      - TLS_ENABLED=false
+    networks:
+      - crapi-lab
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+networks:
+  # Публикуемые порты требуют не-internal сеть; на ней стоит только Caddy.
+  edge:
+    driver: bridge
+  lab:
+    driver: bridge
+    internal: true
+  crapi-lab:
+    driver: bridge
+    internal: true
+
+volumes:
+  dvwa-db:
+  caddy-data:
+  caddy-config:
+  crapi-postgres:
+  crapi-mongo:

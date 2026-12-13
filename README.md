@@ -62,6 +62,12 @@
 * Опциональные уведомления о блокировке: webhook и/или Telegram, только сводка и верхние находки без evidence, `request`/`response` и секретов.
 * Автоматическое открытие отчета в браузере по завершении сканирования (macOS и Linux).
 
+### 4. Локальная лаборатория
+
+* **Docker-стенд** с намеренно уязвимыми приложениями: OWASP Juice Shop, DVWA + MariaDB, OWASP crAPI и локальный HTTPS с самоподписанным сертификатом.
+* **Фиксированные версии образов**, порты только на `127.0.0.1`, отдельные профили `core`/`crapi`, health-check `npm run lab:smoke` без сканера и активных запросов.
+* Подробности и безопасные сценарии запуска — в [`lab/README.md`](lab/README.md).
+
 ---
 
 ## 📐 Архитектура работы
@@ -121,7 +127,7 @@ sudo apt update && sudo apt install -y nmap ffuf
 ```bash
 npm run check
 ```
-Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, Report v2 (executive summary, бизнес-влияние, reproduction, retest), ретест по baseline (`new`/`open`/`regressed`/`fixed`), санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей, сравнение ролей, краулер ссылок/форм, robots и извлечение JS-endpoint'ов. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается.
+Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, Report v2 (executive summary, бизнес-влияние, reproduction, retest), ретест по baseline (`new`/`open`/`regressed`/`fixed`), санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей, сравнение ролей, краулер ссылок/форм, robots и извлечение JS-endpoint'ов. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается. Тесты лаборатории проверяют compose без Docker: фиксированные версии, loopback-порты, профили и health-check.
 
 ---
 
@@ -455,6 +461,38 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 SCAN_BASE_URL=https://staging.example.com node web_scanner.js example.com
 ```
 
+### Docker-лаборатория
+
+Для локальной отладки и будущих E2E-сценариев в `lab/` есть Docker-стенд:
+Juice Shop, DVWA + MariaDB, OWASP crAPI и HTTPS через Caddy с внутренним
+сертификатом. Все образы закреплены по версиям; приложения находятся в
+`internal`-сетях без выхода в интернет, а единственная опубликованная точка
+входа — Caddy на `127.0.0.1`.
+
+```bash
+npm run lab:up            # core: Juice Shop, DVWA, HTTPS
+npm run lab:smoke         # GET-health-check по lab/lab-manifest.json
+
+npm run lab:up:full       # всё + crAPI и MailHog
+npm run lab:smoke -- --profile full
+npm run lab:down          # остановить core и crAPI
+npm run lab:down -- -v    # остановить и удалить данные
+```
+
+После старта сканируйте стенд через `SCAN_BASE_URL`, не меняя домен в папке
+результатов:
+
+```bash
+SCAN_BASE_URL=http://127.0.0.1:3000 node web_scanner.js juice.local \
+  --max-hosts 1 --no-crawl --no-api --no-inventory
+SCAN_BASE_URL=https://127.0.0.1:8443 node web_scanner.js juice.local \
+  --max-hosts 1 --check headers.hsts
+```
+
+`--active` запускайте только против этой лаборатории. Полные инструкции,
+учётные данные, первичная настройка DVWA/crAPI и troubleshooting —
+в [`lab/README.md`](lab/README.md).
+
 ---
 
 ## 📁 Структура результатов сканирования
@@ -508,7 +546,13 @@ scans/
 │   ├── export/         # JSON, SARIF 2.1.0, baseline/retest и artifacts.json для CI
 │   └── report.js       # Рендер HTML-отчёта
 ├── scripts/
-│   └── ci-demo.js      # Демонстрационный CI-прогон: артефакты, baseline и webhook
+│   ├── ci-demo.js      # Демонстрационный CI-прогон: артефакты, baseline и webhook
+│   └── lab-smoke.js    # Health-check Docker-лаборатории
+├── lab/
+│   ├── docker-compose.yml # Juice Shop, DVWA, crAPI, локальный HTTPS; версии закреплены
+│   ├── Caddyfile       # HTTPS с внутренним CA и self-signed сертификатом
+│   ├── lab-manifest.json # Endpoints, маркеры, версии и параметры скана
+│   └── README.md       # Запуск лаборатории, настройка DVWA/crAPI, troubleshooting
 ├── wordlists/
 │   └── common.txt      # Базовый словарь для ffuf
 ├── tests/              # Тесты node:test

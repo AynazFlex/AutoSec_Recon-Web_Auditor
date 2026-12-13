@@ -13,7 +13,11 @@
     "web": "node web_scanner.js",
     "test": "node --test",
     "demo:ci": "node scripts/ci-demo.js",
-    "check": "npm test && node --check scanner.js && node --check web_scanner.js && bash -n run.sh && npm audit --omit=dev"
+    "lab:up": "docker compose -f lab/docker-compose.yml up -d",
+    "lab:up:full": "docker compose -f lab/docker-compose.yml --profile crapi up -d",
+    "lab:down": "docker compose -f lab/docker-compose.yml --profile crapi down",
+    "lab:smoke": "node scripts/lab-smoke.js",
+    "check": "npm test && node --check scanner.js && node --check web_scanner.js && node --check scripts/lab-smoke.js && bash -n run.sh && npm audit --omit=dev"
   },
   "keywords": [
     "security",
