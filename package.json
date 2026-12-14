@@ -17,7 +17,8 @@
     "lab:up:full": "docker compose -f lab/docker-compose.yml --profile crapi up -d",
     "lab:down": "docker compose -f lab/docker-compose.yml --profile crapi down",
     "lab:smoke": "node scripts/lab-smoke.js",
-    "check": "npm test && node --check scanner.js && node --check web_scanner.js && node --check scripts/lab-smoke.js && bash -n run.sh && npm audit --omit=dev"
+    "lab:e2e": "node tests/lab/e2e-runner.js",
+    "check": "npm test && node --check scanner.js && node --check web_scanner.js && node --check scripts/lab-smoke.js && node --check tests/lab/e2e-runner.js && node --check tests/lab/fixture-server.js && bash -n run.sh && npm audit --omit=dev"
   },
   "keywords": [
     "security",

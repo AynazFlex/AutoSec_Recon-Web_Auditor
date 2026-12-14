@@ -1,7 +1,7 @@
 # 🧪 AutoSec Lab — Docker-лаборатория
 
 Локальный стенд с **намеренно уязвимыми** приложениями для проверки сканера,
-отладки находок и будущих E2E-сценариев (L4.2). Всё работает офлайн:
+отладки находок и E2E-сценариев (L4.2). Всё работает офлайн:
 приложения живут во внутренних Docker-сетях без egress, а единственная
 опубликованная точка входа — Caddy, и только на `127.0.0.1`.
 
@@ -49,6 +49,9 @@ npm run lab:up          # docker compose -f lab/docker-compose.yml up -d
 
 # Проверка готовности (GET-запросы, без сканера и без активных проверок)
 npm run lab:smoke
+
+# E2E-сценарии: сканер + проверка ожидаемых находок
+npm run lab:e2e
 ```
 
 Полный стенд вместе с crAPI:
@@ -132,6 +135,44 @@ SCAN_BASE_URL=http://127.0.0.1:4280 \
 состояние уязвимого приложения. Запускайте их **только** против этой
 лаборатории; для внешних целей нужен отдельный письменный scope.
 
+## E2E-сценарии
+
+`npm run lab:e2e` запускает `web_scanner.js` для сценариев из
+`lab/e2e-scenarios.json` и сверяет ожидаемые находки. Runner сначала ждёт
+готовность сервисов (как `lab:smoke`), затем для каждого сценария:
+
+- создаёт отдельный временный каталог и запускает сканер с `SCAN_BASE_URL`;
+- для DVWA сам выполняет вход `admin` / `password`, при необходимости
+  предварительно Create/Reset Database, и выставляет `security=low`;
+- проверяет `checks.json` и `summary.findings`: префикс id, severity и
+  попадание находки в общий экспорт;
+- пишет HTML/JSON/SARIF и `artifacts.json` в изолированный каталог прогона.
+
+Сценарии (core-профиль):
+
+| Сценарий | Цель | Ожидание |
+| --- | --- | --- |
+| `juice-shop-passive` | Juice Shop | `checks.csp.missing`, `checks.security-txt` |
+| `https-hsts` | HTTPS Caddy | `checks.hsts.missing` |
+| `dvwa-reflected-xss` | DVWA XSS (low) | `checks.xss.*` (high) |
+| `dvwa-error-sqli` | DVWA SQLi (low) | `checks.sqli.error.*` (high) |
+
+```bash
+npm run lab:e2e                          # все core-сценарии
+npm run lab:e2e -- --scenario dvwa-error-sqli
+npm run lab:e2e -- --json                # машинный результат
+npm run lab:e2e -- --keep                # сохранить каталоги прогонов
+npm run lab:e2e -- --list                # список сценариев
+```
+
+Сценарии не выходят во внешнюю сеть: все URL — `127.0.0.1`, nmap отключён,
+`--inventory`/`--api` выключены там, где они не нужны. Полный прогон
+занимает несколько секунд на поднятом стенде.
+
+Офлайн-версия E2E входит в `npm test`: `tests/lab/e2e.test.js` поднимает
+локальную фикстуру и полным прогоном сканера проверяет CSP, cookie-флаги,
+reflected XSS и error-based SQLi без Docker.
+
 ## Что проверяет smoke
 
 `npm run lab:smoke` — это лёгкий health-check, а не E2E-тест:
@@ -144,7 +185,8 @@ SCAN_BASE_URL=http://127.0.0.1:4280 \
 - `--json` печатает машинный результат, exit code `1` — если что-то не
   поднялось.
 
-Полные E2E-сценарии с проверкой находок — задача L4.2 (`tests/lab/*`).
+Полные E2E-сценарии с проверкой находок — `npm run lab:e2e`
+(`lab/e2e-scenarios.json`, `tests/lab/*`).
 
 ## Troubleshooting
 
@@ -164,5 +206,9 @@ SCAN_BASE_URL=http://127.0.0.1:4280 \
 - `lab/docker-compose.yml` — сервисы, фиксированные версии, loopback-порты.
 - `lab/Caddyfile` — локальный HTTPS с внутренним CA.
 - `lab/lab-manifest.json` — endpoints, маркеры, версии и параметры скана.
+- `lab/e2e-scenarios.json` — сценарии, проверки и ожидаемые находки.
 - `scripts/lab-smoke.js` — health-check (`npm run lab:smoke`).
+- `tests/lab/e2e-runner.js` — live-runner E2E (`npm run lab:e2e`).
+- `tests/lab/fixture-server.js` — офлайн-фикстура для тестов без Docker.
 - `tests/lab.test.js` — статические проверки compose/манифеста и тесты smoke.
+- `tests/lab/e2e.test.js` — офлайн-E2E и проверки сценариев.

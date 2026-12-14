@@ -463,7 +463,7 @@ SCAN_BASE_URL=https://staging.example.com node web_scanner.js example.com
 
 ### Docker-лаборатория
 
-Для локальной отладки и будущих E2E-сценариев в `lab/` есть Docker-стенд:
+Для локальной отладки и E2E-сценариев в `lab/` есть Docker-стенд:
 Juice Shop, DVWA + MariaDB, OWASP crAPI и HTTPS через Caddy с внутренним
 сертификатом. Все образы закреплены по версиям; приложения находятся в
 `internal`-сетях без выхода в интернет, а единственная опубликованная точка
@@ -472,12 +472,19 @@ Juice Shop, DVWA + MariaDB, OWASP crAPI и HTTPS через Caddy с внутр�
 ```bash
 npm run lab:up            # core: Juice Shop, DVWA, HTTPS
 npm run lab:smoke         # GET-health-check по lab/lab-manifest.json
+npm run lab:e2e           # E2E: сканер + ожидаемые находки
 
 npm run lab:up:full       # всё + crAPI и MailHog
 npm run lab:smoke -- --profile full
 npm run lab:down          # остановить core и crAPI
 npm run lab:down -- -v    # остановить и удалить данные
 ```
+
+`npm run lab:e2e` выполняет сценарии из `lab/e2e-scenarios.json`
+(Juice Shop, HTTPS/HSTS, DVWA XSS/SQLi), сам логинится в DVWA и проверяет
+находки в `checks.json`/`summary.findings`. Офлайн-вариант E2E без Docker
+входит в `npm test`; live-runner поддерживает `--scenario`, `--json`,
+`--keep` и `--list`.
 
 После старта сканируйте стенд через `SCAN_BASE_URL`, не меняя домен в папке
 результатов:
@@ -552,10 +559,12 @@ scans/
 │   ├── docker-compose.yml # Juice Shop, DVWA, crAPI, локальный HTTPS; версии закреплены
 │   ├── Caddyfile       # HTTPS с внутренним CA и self-signed сертификатом
 │   ├── lab-manifest.json # Endpoints, маркеры, версии и параметры скана
+│   ├── e2e-scenarios.json # E2E-сценарии и ожидаемые находки
 │   └── README.md       # Запуск лаборатории, настройка DVWA/crAPI, troubleshooting
 ├── wordlists/
 │   └── common.txt      # Базовый словарь для ffuf
 ├── tests/              # Тесты node:test
+│   └── lab/            # E2E-runner, офлайн-фикстура и live-сценарии
 ├── PROJECT_STATE.md    # Состояние проекта для продолжения работы
 └── PENTEST_ROADMAP.md  # Долгосрочный план развития до пентест-платформы
 ```

@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "1.0",
+  "description": "L4.2: E2E-сценарии AutoSec против Docker-лаборатории. Каждый сценарий запускает web_scanner.js в изолированном каталоге и проверяет ожидаемые находки. Все URL — loopback.",
+  "scenarios": [
+    {
+      "name": "juice-shop-passive",
+      "description": "Пассивные проверки заголовков и cookie OWASP Juice Shop",
+      "target": "juice-shop",
+      "profile": "core",
+      "domain": "juice.local",
+      "baseUrl": "http://127.0.0.1:3000",
+      "active": false,
+      "crawl": false,
+      "api": false,
+      "inventory": false,
+      "checks": [
+        "http.security-txt",
+        "headers.csp",
+        "headers.hsts",
+        "headers.clickjacking",
+        "cors.policy",
+        "cookies.flags",
+        "redirects.open",
+        "csrf.tokens"
+      ],
+      "expect": {
+        "findings": [
+          {
+            "prefix": "checks.csp.missing",
+            "severity": "medium",
+            "minCount": 1
+          },
+          {
+            "prefix": "checks.security-txt",
+            "severity": "info",
+            "minCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "https-hsts",
+      "description": "Самоподписанный HTTPS Caddy и отсутствие HSTS",
+      "target": "https",
+      "profile": "core",
+      "domain": "juice.local",
+      "baseUrl": "https://127.0.0.1:8443",
+      "active": false,
+      "crawl": false,
+      "api": false,
+      "inventory": false,
+      "checks": ["headers.hsts"],
+      "expect": {
+        "findings": [
+          {
+            "prefix": "checks.hsts.missing",
+            "severity": "medium",
+            "minCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "dvwa-reflected-xss",
+      "description": "Reflected XSS в DVWA на low security",
+      "target": "dvwa",
+      "profile": "core",
+      "domain": "dvwa.local",
+      "baseUrl": "http://127.0.0.1:4280/vulnerabilities/xss_r/?name=test",
+      "active": true,
+      "crawl": true,
+      "crawlPages": 5,
+      "api": false,
+      "inventory": false,
+      "auth": "dvwa",
+      "checks": ["xss.reflected"],
+      "expect": {
+        "findings": [
+          {
+            "prefix": "checks.xss.",
+            "severity": "high",
+            "minCount": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "dvwa-error-sqli",
+      "description": "Error-based SQLi в DVWA на low security",
+      "target": "dvwa",
+      "profile": "core",
+      "domain": "dvwa.local",
+      "baseUrl": "http://127.0.0.1:4280/vulnerabilities/sqli/?id=1&Submit=Submit",
+      "active": true,
+      "crawl": true,
+      "crawlPages": 5,
+      "api": false,
+      "inventory": false,
+      "auth": "dvwa",
+      "checks": ["sqli.error"],
+      "expect": {
+        "findings": [
+          {
+            "prefix": "checks.sqli.error.",
+            "severity": "high",
+            "minCount": 1
+          }
+        ]
+      }
+    }
+  ]
+}
