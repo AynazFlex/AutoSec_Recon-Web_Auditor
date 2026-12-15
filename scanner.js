@@ -21,6 +21,7 @@ import {
 import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
+import { resolveRunDir } from "./lib/diff.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -49,15 +50,8 @@ const config = loadConfig(values);
 
 // === НАСТРОЙКА ИЗОЛИРОВАННЫХ ПАПОК ===
 const DOMAIN_DIR_NAME = TARGET_DOMAIN.replace(/\./g, "_");
-
-const timestamp = new Date()
-    .toISOString()
-    .replace(/[-:]/g, "")
-    .replace("T", "")
-    .split(".")[0];
-
-const RUN_DIR = path.join("scans", DOMAIN_DIR_NAME, `run_${timestamp}`);
-fs.mkdirSync(RUN_DIR, { recursive: true });
+const BASE_SCAN_DIR = path.join("scans", DOMAIN_DIR_NAME);
+const RUN_DIR = resolveRunDir(BASE_SCAN_DIR);
 
 const OUTPUT_PREFIX = path.join(RUN_DIR, `scan_${DOMAIN_DIR_NAME}`);
 const SUMMARY_JSON_PATH = path.join(RUN_DIR, "summary.json");

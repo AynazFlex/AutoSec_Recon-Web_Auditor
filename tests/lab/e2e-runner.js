@@ -422,6 +422,7 @@ export async function runScenario(
     for (const key of Object.keys(env)) {
         if (
             key === "AUTOSEC_NOTIFY" ||
+            key === "AUTOSEC_RUN_ID" ||
             key.startsWith("AUTOSEC_WEBHOOK") ||
             key.startsWith("AUTOSEC_TELEGRAM")
         ) {

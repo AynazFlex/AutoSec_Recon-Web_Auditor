@@ -39,7 +39,11 @@ import {
     createDefaultCheckRegistry,
     runChecks,
 } from "./lib/checks/index.js";
-import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
+import {
+    compareFindings,
+    findPreviousRunDir,
+    resolveRunDir,
+} from "./lib/diff.js";
 import { REDACTED, REDACTED_TELEGRAM, redactUrl } from "./lib/evidence.js";
 import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
@@ -79,27 +83,7 @@ const config = loadConfig(values);
 
 const DOMAIN_DIR_NAME = TARGET_DOMAIN.replace(/\./g, "_");
 const BASE_SCAN_DIR = path.join("scans", DOMAIN_DIR_NAME);
-let RUN_DIR = "";
-
-if (fs.existsSync(BASE_SCAN_DIR)) {
-    const dirs = fs
-        .readdirSync(BASE_SCAN_DIR)
-        .filter((entry) => entry.startsWith("run_"))
-        .sort();
-    if (dirs.length > 0) {
-        RUN_DIR = path.join(BASE_SCAN_DIR, dirs[dirs.length - 1]);
-    }
-}
-
-if (!RUN_DIR) {
-    const timestamp = new Date()
-        .toISOString()
-        .replace(/[-:]/g, "")
-        .replace("T", "")
-        .split(".")[0];
-    RUN_DIR = path.join("scans", DOMAIN_DIR_NAME, `run_${timestamp}`);
-    fs.mkdirSync(RUN_DIR, { recursive: true });
-}
+const RUN_DIR = resolveRunDir(BASE_SCAN_DIR);
 
 const SUMMARY_JSON_PATH = path.join(RUN_DIR, "summary.json");
 

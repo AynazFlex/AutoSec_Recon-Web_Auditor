@@ -31,7 +31,7 @@ function runScanner(cwd, args, env) {
     return new Promise((resolve) => {
         const child = spawn(process.execPath, [WEB_SCANNER, ...args], {
             cwd,
-            env: { ...process.env, ...env },
+            env: { ...process.env, AUTOSEC_RUN_ID: "", ...env },
             stdio: ["ignore", "pipe", "pipe"],
         });
 
@@ -46,6 +46,84 @@ function runScanner(cwd, args, env) {
         child.on("close", (code) => resolve({ code, stdout, stderr }));
     });
 }
+
+test(
+    "web_scanner переиспользует AUTOSEC_RUN_ID каталог пайплайна",
+    { timeout: 60_000 },
+    async () => {
+        const workDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), "autosec-run-id-")
+        );
+        const wordlist = path.join(workDir, "wordlist.txt");
+        fs.writeFileSync(wordlist, "");
+        const domainDir = path.join(workDir, "scans", "pipeline_local");
+        const sharedDir = path.join(domainDir, "run_20260101000000");
+        fs.mkdirSync(sharedDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(sharedDir, "summary.json"),
+            JSON.stringify({
+                domain: "pipeline.local",
+                openPorts: [{ port: 8080, service: "http" }],
+                findings: [],
+            }),
+            "utf-8"
+        );
+
+        const server = http.createServer((req, res) => {
+            res.writeHead(200, { "Content-Type": "text/html" });
+            res.end("<html><body>pipeline</body></html>");
+        });
+        const port = await listen(server);
+
+        try {
+            const result = await runScanner(
+                workDir,
+                [
+                    "pipeline.local",
+                    "--config",
+                    path.join(ROOT_DIR, "config.json"),
+                    "--max-hosts",
+                    "1",
+                    "--no-crawl",
+                    "--no-api",
+                    "--no-inventory",
+                    "--timeout",
+                    "1",
+                    "--wordlist",
+                    wordlist,
+                    "--check",
+                    "headers.csp",
+                    "--dry-run",
+                ],
+                {
+                    SCAN_BASE_URL: `http://127.0.0.1:${port}`,
+                    AUTOSEC_RUN_ID: "20260101000000",
+                }
+            );
+
+            assert.equal(
+                result.code,
+                0,
+                `сканер завершился с ошибкой\n${result.stdout}\n${result.stderr}`
+            );
+            const runDirs = fs
+                .readdirSync(domainDir)
+                .filter((entry) => entry.startsWith("run_"));
+            assert.deepEqual(runDirs, ["run_20260101000000"]);
+
+            const summary = JSON.parse(
+                fs.readFileSync(path.join(sharedDir, "summary.json"), "utf-8")
+            );
+            assert.deepEqual(summary.openPorts, [
+                { port: 8080, service: "http" },
+            ]);
+            assert.ok(fs.existsSync(path.join(sharedDir, "report.html")));
+        } finally {
+            await close(server);
+            fs.rmSync(workDir, { recursive: true, force: true });
+        }
+    }
+);
 
 test(
     "интеграционный smoke: локальный HTTP-стенд",
@@ -86,7 +164,8 @@ test(
             "utf-8"
         );
 
-        // Готовим два прогона: web_scanner выберет самый свежий и сравнит с предыдущим.
+        // Готовим прошлый прогон: standalone web_scanner должен создать новый
+        // каталог и сравнить его с самым свежим существующим, не перезаписывая его.
         const scanRoot = path.join(workDir, "scans", "smoke_local");
         const previousDir = path.join(scanRoot, "run_20200101000000");
         fs.mkdirSync(previousDir, { recursive: true });
@@ -105,13 +184,6 @@ test(
                     },
                 ],
             }),
-            "utf-8"
-        );
-        const currentDir = path.join(scanRoot, "run_20260101000000");
-        fs.mkdirSync(currentDir, { recursive: true });
-        fs.writeFileSync(
-            path.join(currentDir, "summary.json"),
-            JSON.stringify({ domain: "smoke.local", findings: [] }),
             "utf-8"
         );
 
@@ -402,12 +474,26 @@ test(
                 `сканер завершился с ошибкой\n${result.stdout}\n${result.stderr}`
             );
 
-            const runDir = fs
+            const runDirs = fs
                 .readdirSync(scanRoot)
                 .filter((entry) => entry.startsWith("run_"))
-                .sort()
-                .pop();
-            assert.equal(runDir, "run_20260101000000");
+                .sort();
+            assert.equal(runDirs.length, 2);
+            const runDir = runDirs[runDirs.length - 1];
+            assert.notEqual(runDir, "run_20200101000000");
+            assert.match(runDir, /^run_\d{14}$/);
+            const preservedPrevious = JSON.parse(
+                fs.readFileSync(
+                    path.join(previousDir, "summary.json"),
+                    "utf-8"
+                )
+            );
+            assert.ok(
+                preservedPrevious.findings.some(
+                    (finding) => finding.id === "old.finding"
+                ),
+                "прошлый прогон не должен перезаписываться"
+            );
 
             const summaryPath = path.join(scanRoot, runDir, "summary.json");
             const summary = JSON.parse(fs.readFileSync(summaryPath, "utf-8"));

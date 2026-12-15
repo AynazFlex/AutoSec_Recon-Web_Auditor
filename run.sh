@@ -25,6 +25,9 @@ fi
 # Экспорт путей Homebrew для macOS
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
+# Общий каталог прогона для scanner.js и web_scanner.js (формат run_YYYYMMDDHHMMSS)
+export AUTOSEC_RUN_ID="$(date -u +%Y%m%d%H%M%S)"
+
 echo -e "\x1b[32m[+] ШАГ 1: Запуск инфраструктурного сканера...\x1b[0m"
 node scanner.js "$DOMAIN" "$@"
 

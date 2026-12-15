@@ -62,7 +62,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (272 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (276 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -143,11 +143,20 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 выполнен. Возможные улучшения (не блокируют релиз, решения требуют явного
 согласования, чтобы не ослабить безопасность и не сломать тесты/стенды):
 
-1. `web_scanner.js` при standalone-запуске переиспользует каталог последнего `run_*`, а не создаёт новый (повторный запуск перезаписывает прогон; `scanner.js` создаёт новый).
-2. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
-3. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
+1. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
+2. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
 
 ## Журнал сессий
+
+### 2026-12-15 (изоляция каталогов run_* при standalone web_scanner)
+
+- Задача: `web_scanner.js` при standalone-запуске переиспользовал последний `run_*` и перезаписывал прошлый прогон; нужно создавать новый каталог, сохранив общий каталог для этапов `run.sh`.
+- Статус: done.
+- Изменено: `lib/diff.js` (`resolveRunDir`: явный валидный `AUTOSEC_RUN_ID` из 14 цифр переиспользует общий каталог, иначе создаёт новый уникальный `run_*`, при занятой метке времени сдвигает её на секунду); `scanner.js` и `web_scanner.js` используют `resolveRunDir` вместо ручного timestamp/поиска последнего каталога; `run.sh` экспортирует единый `AUTOSEC_RUN_ID` на оба этапа; `tests/diff.test.js` (+3: новый каталог без перезаписи, переиспользование по `AUTOSEC_RUN_ID`, некорректный/пустой/отсутствующий идентификатор и занятая метка); `tests/smoke.test.js` (smoke ожидает новый каталог и сохранность прошлого; +1 интеграционный тест переиспользования `AUTOSEC_RUN_ID` с сохранением данных scanner.js); `tests/lab/e2e-runner.js` (очистка `AUTOSEC_RUN_ID` в изолированном окружении сценариев); `README.md`, `notes/LEARNING.md`, этот файл.
+- Проверки: `npm run check` — 276/276 тестов, синтаксис, `bash -n`, `npm audit` 0 уязвимостей; `node --test tests/diff.test.js` — 10/10; `node --test tests/smoke.test.js` — 2/2; `node --test tests/lab/e2e.test.js` — 5/5 (офлайн-фикстура).
+- Следующий шаг: при необходимости — следующий пункт «Ближайших задач».
+- Блокеры: нет.
+- Примечание: `AUTOSEC_RUN_ID` — служебная переменная пайплайна, не CLI-флаг; значения не из 14 цифр игнорируются, поэтому path traversal через неё невозможен. Ручной запуск `scanner.js` и `web_scanner.js` по отдельности теперь создаёт два разных прогона; для общего каталога используется `run.sh`.
 
 ### 2026-12-15 (auth по plain HTTP: запрет по умолчанию + opt-in)
 

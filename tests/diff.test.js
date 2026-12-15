@@ -8,6 +8,7 @@ import {
     compareWithBaseline,
     findPreviousRunDir,
     findingKey,
+    resolveRunDir,
 } from "../lib/diff.js";
 import { buildBaseline } from "../lib/export/baseline.js";
 
@@ -141,6 +142,104 @@ test("findPreviousRunDir возвращает ближайший предыду�
         findPreviousRunDir(path.join(domainDir, "run_20260101")),
         null
     );
+
+    fs.rmSync(base, { recursive: true, force: true });
+});
+
+test("resolveRunDir создаёт новый run_* и не переиспользует предыдущий", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-run-dir-"));
+    const domainDir = path.join(base, "example_com");
+    const previousDir = path.join(domainDir, "run_20200101000000");
+    fs.mkdirSync(previousDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(previousDir, "summary.json"),
+        JSON.stringify({ marker: "old" })
+    );
+
+    const runDir = resolveRunDir(domainDir, {
+        runId: "",
+        now: Date.UTC(2026, 0, 1, 0, 0, 0),
+    });
+
+    assert.equal(runDir, path.join(domainDir, "run_20260101000000"));
+    assert.ok(fs.existsSync(runDir));
+    assert.deepEqual(fs.readdirSync(domainDir).sort(), [
+        "run_20200101000000",
+        "run_20260101000000",
+    ]);
+    assert.equal(
+        JSON.parse(
+            fs.readFileSync(path.join(previousDir, "summary.json"), "utf-8")
+        ).marker,
+        "old"
+    );
+
+    fs.rmSync(base, { recursive: true, force: true });
+});
+
+test("resolveRunDir переиспользует каталог при явном AUTOSEC_RUN_ID", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-run-dir-"));
+    const domainDir = path.join(base, "example_com");
+    const sharedDir = path.join(domainDir, "run_20260101000000");
+    fs.mkdirSync(sharedDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(sharedDir, "summary.json"),
+        JSON.stringify({ marker: "scanner" })
+    );
+
+    const runDir = resolveRunDir(domainDir, {
+        runId: "20260101000000",
+        now: Date.UTC(2027, 0, 1, 0, 0, 0),
+    });
+
+    assert.equal(runDir, sharedDir);
+    assert.deepEqual(fs.readdirSync(domainDir).sort(), [
+        "run_20260101000000",
+    ]);
+    assert.equal(
+        JSON.parse(
+            fs.readFileSync(path.join(sharedDir, "summary.json"), "utf-8")
+        ).marker,
+        "scanner"
+    );
+
+    fs.rmSync(base, { recursive: true, force: true });
+});
+
+test("resolveRunDir игнорирует некорректный runId и занятую метку времени", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-run-dir-"));
+    const domainDir = path.join(base, "example_com");
+    const occupied = path.join(domainDir, "run_20260101000000");
+    fs.mkdirSync(occupied, { recursive: true });
+    const fixedNow = Date.UTC(2026, 0, 1, 0, 0, 0);
+
+    const invalid = resolveRunDir(domainDir, {
+        runId: "../outside",
+        now: fixedNow,
+    });
+    assert.equal(invalid, path.join(domainDir, "run_20260101000001"));
+    assert.ok(!fs.existsSync(path.join(base, "outside")));
+
+    const empty = resolveRunDir(domainDir, { runId: "", now: fixedNow });
+    assert.equal(empty, path.join(domainDir, "run_20260101000002"));
+
+    const freshBase = path.join(base, "fresh", "example_com");
+    const fresh = resolveRunDir(freshBase, { runId: "", now: fixedNow });
+    assert.equal(fresh, path.join(freshBase, "run_20260101000000"));
+
+    const envBase = path.join(base, "env", "example_com");
+    const previousRunId = process.env.AUTOSEC_RUN_ID;
+    delete process.env.AUTOSEC_RUN_ID;
+    try {
+        const noEnv = resolveRunDir(envBase, { now: fixedNow });
+        assert.equal(noEnv, path.join(envBase, "run_20260101000000"));
+    } finally {
+        if (previousRunId === undefined) {
+            delete process.env.AUTOSEC_RUN_ID;
+        } else {
+            process.env.AUTOSEC_RUN_ID = previousRunId;
+        }
+    }
 
     fs.rmSync(base, { recursive: true, force: true });
 });
