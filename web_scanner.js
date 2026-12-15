@@ -19,7 +19,7 @@ import {
 import { buildHeaderFindings, buildFuzzFindings } from "./lib/findings.js";
 import {
     buildAuthHeaders,
-    buildAuthHeaderArgs,
+    buildFfufAuthArgs,
     getAuthProfiles,
     resolveAuthProfile,
     compareRoleResponses,
@@ -522,8 +522,7 @@ async function fuzzWebFiles(baseUrl) {
         String(config.ffuf.timeoutSeconds),
         "-mc",
         "200,204,301,302,401,403",
-        ...buildAuthHeaderArgs(ACTIVE_AUTH),
-        "-k",
+        ...buildFfufAuthArgs(ACTIVE_AUTH, { tlsMode: AUTH_TLS_MODE }),
         "-o",
         jsonResult,
         "-of",
@@ -1185,6 +1184,12 @@ async function main() {
         ? process.env.SCAN_BASE_URL.replace(/\/$/, "")
         : await probeTarget();
     console.log(`\x1b[32m[START] Запуск веб-аудита для: ${baseUrl}\x1b[0m`);
+
+    if (HAS_AUTH && /^http:\/\//i.test(baseUrl)) {
+        console.warn(
+            "\x1b[33m[!] Цель доступна по HTTP: учётные данные (cookie/заголовки) будут переданы без TLS. Используйте это только на доверенных стендах.\x1b[0m"
+        );
+    }
 
     const reachable = await checkSecurityHeaders(baseUrl);
     await checkAuthRoles(baseUrl);

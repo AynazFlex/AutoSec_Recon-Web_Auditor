@@ -5,6 +5,7 @@ import {
     normalizeAuthProfile,
     buildAuthHeaders,
     buildAuthHeaderArgs,
+    buildFfufAuthArgs,
     getAuthProfiles,
     resolveAuthProfile,
     compareRoleResponses,
@@ -63,6 +64,25 @@ test("buildAuthHeaderArgs формирует аргументы ffuf", () => {
         "-H",
         "Cookie: session=abc",
     ]);
+});
+
+test("buildFfufAuthArgs не включает -k при strict TLS с учётными данными", () => {
+    const auth = {
+        cookie: "session=abc",
+        headers: { Authorization: "Bearer t" },
+    };
+
+    const strictArgs = buildFfufAuthArgs(auth, { tlsMode: "strict" });
+    assert.ok(strictArgs.includes("-H"));
+    assert.ok(!strictArgs.includes("-k"), "-k запрещён при strict TLS");
+
+    const lenientArgs = buildFfufAuthArgs(auth, { tlsMode: "lenient" });
+    assert.equal(lenientArgs[lenientArgs.length - 1], "-k");
+    assert.deepEqual(
+        buildFfufAuthArgs({}, { tlsMode: "strict" }),
+        []
+    );
+    assert.deepEqual(buildFfufAuthArgs({}, { tlsMode: "lenient" }), ["-k"]);
 });
 
 test("buildAuthHeaders не добавляет пустые значения", () => {

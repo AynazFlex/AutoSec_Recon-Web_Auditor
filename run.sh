@@ -9,7 +9,8 @@ fi
 
 if [ -z "${1:-}" ]; then
     echo -e "\x1b[31m[-] Ошибка: Укажите домен!\x1b[0m"
-    echo "Использование: ./run.sh example.com [--no-nmap] [--max-hosts N] [--cookie VALUE] [--header \"Name: Value\"] [--full-ports]"
+    echo "Использование: ./run.sh example.com [опции]"
+    echo "Полный список опций: ./run.sh --help"
     exit 1
 fi
 
@@ -17,7 +18,7 @@ DOMAIN=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's#^https?://##;
 shift
 
 if ! command -v node >/dev/null 2>&1; then
-    echo -e "\x1b[31m[-] Ошибка: Node.js не найден. Установите Node.js 18+.\x1b[0m"
+    echo -e "\x1b[31m[-] Ошибка: Node.js не найден. Установите Node.js 18.13+.\x1b[0m"
     exit 1
 fi
 
@@ -34,9 +35,10 @@ fi
 
 echo -e "\x1b[32m[+] ШАГ 2: Запуск глубокого веб-аудита...\x1b[0m"
 node web_scanner.js "$DOMAIN" "$@"
+WEB_STATUS=$?
 
-if [ $? -ne 0 ]; then
-    echo -e "\x1b[31m[-] Веб-аудит завершился с ошибкой. Отчёт может быть неполным.\x1b[0m"
+if [ "$WEB_STATUS" -ne 0 ]; then
+    echo -e "\x1b[31m[-] Веб-аудит завершился с ошибкой (код $WEB_STATUS). Отчёт может быть неполным.\x1b[0m"
 fi
 
 # Находим самый свежий HTML отчет и открываем его
@@ -56,3 +58,5 @@ if [ -n "${LATEST_REPORT:-}" ] && [ -f "$LATEST_REPORT" ]; then
 else
     echo -e "\x1b[33m[!] HTML-отчёт не найден.\x1b[0m"
 fi
+
+exit "$WEB_STATUS"

@@ -10,9 +10,9 @@
 
 - `package.json`: `autosec-recon@1.1.0`
 - Node.js: `>=18.13`
-- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline), R3.4 (CI-артефакты и уведомления), L4.1 (Docker-лаборатория) и L4.2 (E2E-сценарии) закрыты, тесты и CI, отчёт работает офлайн.
+- Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline), R3.4 (CI-артефакты и уведомления), L4.1 (Docker-лаборатория) и L4.2 (E2E-сценарии) закрыты, финальный аудит выполнен, документация актуализирована, тесты и CI зелёные, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: очередь `PENTEST_ROADMAP.md` закрыта; далее финальный аудит проекта.
+- Текущий фокус: очередь `PENTEST_ROADMAP.md` закрыта, финальный аудит завершён; открытые пункты бэклога — в «Ближайших задачах» ниже (потенциальные улучшения, не дефекты релиза).
 
 ## Что уже сделано
 
@@ -21,7 +21,7 @@
 - Preflight-проверка `subfinder/httpx/dnsx/nmap/ffuf`.
 - Subdomain takeover по всем поддоменам, детект «висячих» CNAME.
 - Проверка TLS с валидацией сертификата; контентные запросы используют lenient TLS только без auth или при явном opt-in.
-- TLS-аудит apex + до 25 живых хостов (`lib/tls.js`): статус, издатель, срок действия, предупреждение об истечении за 30 дней.
+- TLS-аудит apex и поддоменов в пределах `maxLiveHosts` (по умолчанию 25 целей всего, то есть apex + до 24 поддоменов; `lib/tls.js`): статус, издатель, срок действия, предупреждение об истечении за 30 дней.
 - Логика находок вынесена в `lib/findings.js`: заголовки, critical/medium/info для ffuf.
 - Интеграционный smoke (`tests/smoke.test.js`): локальный HTTP-стенд, полный прогон `web_scanner.js`, проверка summary, auth-заголовков и отчёта.
 - Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN; при auth используется strict TLS, lenient — только через `--insecure-auth-tls`.
@@ -62,7 +62,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (260 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (266 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -139,12 +139,27 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 
 ## Ближайшие задачи (по приоритету)
 
-Полная очередь — в `PENTEST_ROADMAP.md`. Очередь задач закрыта; осталось:
+Полная очередь — в `PENTEST_ROADMAP.md`. Очередь задач закрыта, финальный аудит
+выполнен. Возможные улучшения (не блокируют релиз, решения требуют явного
+согласования, чтобы не ослабить безопасность и не сломать тесты/стенды):
 
-1. Провести финальный аудит проекта и актуализировать документацию.
-2. При необходимости расширить E2E-сценарии (crAPI/API discovery) по результатам аудита.
+1. Auth поверх plain HTTP: `lib/http.js` проверяет TLS-режим, но не протокол. При strict TLS и fallback/redirect на `http://` учётные данные сейчас уйдут без шифрования (сканер печатает предупреждение для HTTP-цели). Нужно решить, запрещать ли передачу auth по HTTP (сейчас на это опираются локальные HTTP-стенды и E2E-фикстуры).
+2. `summary.jsSecrets`: ключи/секреты из JS-бандлов попадают в `summary.json`/HTML без redaction (в отчёт — как есть). Стоит маскировать значения или ограничить вывод.
+3. `web_scanner.js` при standalone-запуске переиспользует каталог последнего `run_*`, а не создаёт новый (повторный запуск перезаписывает прогон; `scanner.js` создаёт новый).
+4. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
+5. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
 
 ## Журнал сессий
+
+### 2026-12-15 (финальный аудит)
+
+- Задача: финальный аудит проекта и актуализация документации.
+- Статус: done.
+- Изменено: `run.sh` (проброс exit-кода `web_scanner.js` — предупреждение + `exit "$WEB_STATUS"`, корректная строка usage); `lib/auth.js` (`buildFfufAuthArgs`: `-k` только в lenient-режиме, strict TLS при auth-данных, как в HTTP-клиенте); `web_scanner.js` (ffuf использует `buildFfufAuthArgs(ACTIVE_AUTH, { tlsMode: AUTH_TLS_MODE })`, предупреждение при передаче auth по plain HTTP); `lib/config.js` (`--max-hosts` в usage — apex/поддомены для заголовков, TLS и ролей); `tests/auth.test.js` (+1 тест на `buildFfufAuthArgs`); `README.md` (Node >=18.13, `config.local.json` только через `--config`, дерево `lib/` с `finding.js`/`scope.js`/`http.js` и C2.1–C2.7, полный пример конфига с `checks.ssrf`/`notify`, состав `npm run check`, лимит `maxLiveHosts` = 25 целей всего включая apex, `artifacts.json` с `summary`, npm-скрипты `start`/`scan`/`web`, профили лаборатории `core`/`full` и Compose `crapi`, существующий путь `--config`, автономный HTML-отчёт вместо «интерактивного», предупреждение об auth по HTTP); `PENTEST_ROADMAP.md` (F0.1–F0.4, D1.1 → `done`, очередь закрыта, порядок сессий дополнен fallback на «Ближайшие задачи»); этот файл (266 тестов, статус, бэклог аудита).
+- Проверки: `npm run check` — 266/266 тестов, синтаксис, `bash -n`, `npm audit` 0 уязвимостей; `npm run demo:ci` — чистый прогон exit 0 (4 артефакта), blocking-прогон exit 1 (CORS high) + webhook; `run.sh` с подменённым `web_scanner.js` (exit 1) возвращает 1.
+- Следующий шаг: очередь закрыта; при необходимости — задачи из «Ближайших задач» (бэклог аудита).
+- Блокеры: нет.
+- Примечание: аудит охватил `npm run check`/`demo:ci`, CLI ↔ README, состав артефактов, `.gitignore`, секреты, изоляцию тестов (loopback, без внешних запросов). Остаточные наблюдения вынесены в «Ближайшие задачи»; поведение strict/lenient TLS и auth-over-HTTP намеренно не менялось для HTTP-целей (только предупреждение), чтобы не сломать локальные стенды и существующие контракты.
 
 ### 2026-12-14 (L4.2)
 

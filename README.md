@@ -1,11 +1,11 @@
 # 🛡️ AutoSec Recon & Web Auditor
 
-![Node.js](https://img.shields.io/badge/Node.js-v18%2B-green?logo=nodedotjs)
+![Node.js](https://img.shields.io/badge/Node.js-v18.13%2B-green?logo=nodedotjs)
 ![Bash](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnu-bash)
 ![Platform](https://img.shields.io/badge/OS-macOS%20%7C%20Linux-lightgrey)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-**AutoSec Recon & Web Auditor** — это автоматизированный инструментарий для проведения разведки инфраструктуры (Reconnaissance) и комплексного аудита безопасности веб-приложений. Пайплайн объединяет популярные утилиты командной строки и Node.js-скрипты, формируя наглядный интерактивный HTML-дашборд по завершении работы.
+**AutoSec Recon & Web Auditor** — это автоматизированный инструментарий для проведения разведки инфраструктуры (Reconnaissance) и комплексного аудита безопасности веб-приложений. Пайплайн объединяет популярные утилиты командной строки и Node.js-скрипты, формируя наглядный автономный HTML-отчёт (дашборд) по завершении работы.
 
 ---
 
@@ -48,7 +48,7 @@
   * Токенов доступа и API-ключей (с проверкой энтропии).
   * Токенов Telegram-ботов.
 
-### 3. Интерактивный HTML-отчет
+### 3. Автономный HTML-отчёт
 * Полностью автономный отчёт: CSS и SVG-диаграммы встроены в HTML, без CDN и внешних зависимостей.
 * Единая модель находок с уровнями **Critical / High / Medium / Low / Info**, категориями и рекомендациями.
 * **Executive summary** для заказчика: итоговая оценка риска, счётчики, главные риски, бизнес-влияние и первоочередные действия.
@@ -58,14 +58,14 @@
 * Отчёт открывается офлайн и пригоден для передачи заказчику одним файлом.
 * Сравнение с предыдущим прогоном: новые, исчезнувшие и сохранившиеся находки + `diff.json`; статусы используются в executive summary и карточках находок.
 * **Ретест по baseline**: статусы `new` / `open` / `regressed` / `fixed`, раздел «Ретест по baseline» в HTML, `retest` в `summary.json` и JSON/SARIF-экспорте; рост критичности известной находки считается регрессией, а не новой находкой.
-* Машиночитаемый экспорт: стабильный `findings.json`, SARIF 2.1.0 и baseline для CI (`--format`, `--baseline`); `artifacts.json` описывает HTML/JSON/SARIF с размером и SHA-256 для upload-artifact.
+* Машиночитаемый экспорт: стабильный `findings.json`, SARIF 2.1.0 и baseline для CI (`--format`, `--baseline`); `artifacts.json` описывает HTML/JSON/SARIF, `summary.json` (и другие служебные файлы прогона, если они переданы) с размером и SHA-256 для upload-artifact.
 * Опциональные уведомления о блокировке: webhook и/или Telegram, только сводка и верхние находки без evidence, `request`/`response` и секретов.
 * Автоматическое открытие отчета в браузере по завершении сканирования (macOS и Linux).
 
 ### 4. Локальная лаборатория
 
 * **Docker-стенд** с намеренно уязвимыми приложениями: OWASP Juice Shop, DVWA + MariaDB, OWASP crAPI и локальный HTTPS с самоподписанным сертификатом.
-* **Фиксированные версии образов**, порты только на `127.0.0.1`, отдельные профили `core`/`crapi`, health-check `npm run lab:smoke` без сканера и активных запросов.
+* **Фиксированные версии образов**, порты только на `127.0.0.1`: core-сервисы поднимаются по умолчанию, crAPI и MailHog — профилем Compose `crapi`; health-check `npm run lab:smoke` поддерживает профили `core`/`full` и не запускает сканер и активные проверки.
 * Подробности и безопасные сценарии запуска — в [`lab/README.md`](lab/README.md).
 
 ---
@@ -90,7 +90,7 @@
                           │  генерация report.html
                           ▼
             ┌───────────────────────────┐
-            │  Интерактивный Dashboard  │
+            │   Автономный HTML-отчёт   │
             └───────────────────────────┘
 ```
 
@@ -119,7 +119,7 @@ sudo apt update && sudo apt install -y nmap ffuf
 ```
 
 ### Зависимости Node.js
-* Node.js (v18 или выше)
+* Node.js (>= 18.13, как указано в `package.json` → `engines`)
 * `axios`
 * `xml2js`
 
@@ -127,7 +127,7 @@ sudo apt update && sudo apt install -y nmap ffuf
 ```bash
 npm run check
 ```
-Команда запускает тесты, проверку синтаксиса `scanner.js`/`web_scanner.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, Report v2 (executive summary, бизнес-влияние, reproduction, retest), ретест по baseline (`new`/`open`/`regressed`/`fixed`), санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей, сравнение ролей, краулер ссылок/форм, robots и извлечение JS-endpoint'ов. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается. Тесты лаборатории проверяют compose без Docker: фиксированные версии, loopback-порты, профили и health-check.
+Команда запускает тесты, `node --check` для `scanner.js`, `web_scanner.js`, `scripts/lab-smoke.js`, `tests/lab/e2e-runner.js` и `tests/lab/fixture-server.js`, `bash -n run.sh` и `npm audit --omit=dev`. Эта же команда выполняется в GitHub Actions (`.github/workflows/ci.yml`). Тесты проверяют экранирование отчёта, Report v2 (executive summary, бизнес-влияние, reproduction, retest), ретест по baseline (`new`/`open`/`regressed`/`fixed`), санитизацию RC, нормализацию доменов, ограничение конкурентности, классификацию находок, TLS, экспорт JSON/SARIF, baseline, изоляцию auth-профилей, сравнение ролей, краулер ссылок/форм, robots, извлечение JS-endpoint'ов, API discovery, инвентарь технологий и единый `inventory.json`, фреймворк проверок и пассивные/активные проверки (XSS, SQLi, LFI, SSRF, access control, auth/session, upload/race, CVE/nuclei), evidence/redaction, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию. Интеграционные smoke-тесты поднимают локальный HTTP-стенд и прогоняют `web_scanner.js` целиком, включая сценарий `guest/user/admin`; ffuf при отсутствии пропускается. Тесты лаборатории проверяют compose без Docker: фиксированные версии, loopback-порты, профили и health-check, а офлайн-фикстура — полный конвейер сканера без Docker.
 
 ---
 
@@ -163,13 +163,15 @@ npm run check
 
 * **Только инфраструктурное сканирование:**
   ```bash
-  node scanner.js example.com
+  node scanner.js example.com     # или: npm run scan -- example.com
   ```
 
 * **Только веб-аудит:**
   ```bash
-  node web_scanner.js example.com
+  node web_scanner.js example.com # или: npm run web -- example.com
   ```
+
+* **Полный пайплайн:** `./run.sh example.com` или `npm start -- example.com`.
 
 ### Конфигурация
 
@@ -228,6 +230,12 @@ npm run check
     "rate": 5,
     "burst": 5,
     "timeoutMs": 15000,
+    "ssrf": {
+      "listenHost": "127.0.0.1",
+      "callbackBase": "",
+      "port": 0,
+      "waitMs": 1500
+    },
     "auth": {
       "defaultCreds": false,
       "maxAttempts": 3,
@@ -254,13 +262,15 @@ npm run check
 }
 ```
 
+Секция `notify` (webhook/Telegram) по умолчанию выключена и описана ниже в разделе «CI-артефакты и уведомления».
+
 Часть параметров можно переопределить флагами:
 
 ```bash
 ./run.sh example.com --no-nmap
 ./run.sh example.com --max-hosts 10 --rate 20
 ./run.sh example.com --full-ports
-node scanner.js example.com --config ./configs/aggressive.json
+node scanner.js example.com --config ./config.local.json
 
 # Аутентифицированный скан: cookie и дополнительные заголовки
 ./run.sh example.com --cookie "session=abc123; csrftoken=xyz"
@@ -325,14 +335,15 @@ node scanner.js example.com --config ./configs/aggressive.json
   "files": [
     { "kind": "html", "path": "report.html", "bytes": 12345, "sha256": "…" },
     { "kind": "json", "path": "findings.json", "bytes": 6789, "sha256": "…" },
-    { "kind": "sarif", "path": "findings.sarif", "bytes": 4321, "sha256": "…" }
+    { "kind": "sarif", "path": "findings.sarif", "bytes": 4321, "sha256": "…" },
+    { "kind": "summary", "path": "summary.json", "bytes": 9000, "sha256": "…" }
   ]
 }
 ```
 
-В манифест попадают только существующие файлы внутри каталога прогона; абсолютные пути и файлы вне `run_*` отбрасываются. `status` равен `blocked`, когда новые или регрессировавшие `critical`/`high` должны уронить CI. Готовый workflow `.github/workflows/ci.yml` (job `artifacts`) запускает `npm run demo:ci`: локальный стенд без внешней сети, baseline, чистый прогон с кодом `0`, прогон с новой CORS high-находкой и кодом `1`, затем `actions/upload-artifact@v4` публикует `ci-artifacts/` (HTML/JSON/SARIF и `artifacts.json`).
+`web_scanner.js` добавляет в манифест `report.html`, `findings.json`, `findings.sarif` и `summary.json` (в зависимости от выбранных форматов). В манифест попадают только существующие файлы внутри каталога прогона; абсолютные пути и файлы вне `run_*` отбрасываются. `status` равен `blocked`, когда новые или регрессировавшие `critical`/`high` должны уронить CI. Готовый workflow `.github/workflows/ci.yml` (job `artifacts`) запускает `npm run demo:ci`: локальный стенд без внешней сети, baseline, чистый прогон с кодом `0`, прогон с новой CORS high-находкой и кодом `1`, затем `actions/upload-artifact@v4` публикует `ci-artifacts/` (HTML/JSON/SARIF и `artifacts.json`).
 
-Уведомления опциональны и выключены по умолчанию. Включаются секцией `notify` в `config.local.json` (не коммитить секреты) или переменными окружения:
+Уведомления опциональны и выключены по умолчанию. Включаются секцией `notify` в отдельном конфиге (например, `config.local.json`, не коммитить секреты; запуск с `--config config.local.json` — файл заменяет `config.json`, недостающие ключи берутся из значений по умолчанию) или переменными окружения:
 
 ```json
 "notify": {
@@ -377,7 +388,7 @@ SSRF-проверка `ssrf.oob` по умолчанию поднимает list
 
 `callbackBase` должен указывать на этот же listener (или на ваш OOB-сервис с тем же путём `/ssrf/<token>`), иначе подтверждение невозможно. Не направляйте callback на внутренние сервисы цели: listener отвечает `204` и не выполняет запросов дальше.
 
-Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTP-клиент использует strict TLS; для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`), а не CLI: аргументы командной строки видны в списке процессов.
+Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTPS-запросы и ffuf используют strict TLS (проверку сертификата); для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. Для HTTP-цели (без TLS) учётные данные передаются по незашифрованному соединению — сканер предупреждает об этом, используйте такой режим только на доверенных локальных стендах. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`) через `--config config.local.json`, а не CLI: аргументы командной строки видны в списке процессов.
 
 Профили ролей задаются в `auth.profiles`; у каждого профиля свои `cookie`, `headers` или `token` (сокращение для `Authorization: Bearer`). `--auth-profile <name>` выбирает профиль для основного скана, а при наличии двух и более профилей сканер сравнивает ответы по ролям и показывает различия в статусах как info-находки. Заголовки разных профилей не смешиваются, а учётные данные не попадают в `summary.json`, отчёт и экспорт.
 
@@ -442,7 +453,7 @@ Cookie и заголовки передаются в HTTP-запросы и ffuf
 
 ### Ограничения
 
-* CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки и TLS проверяются на apex и до 25 живых поддоменов.
+* CMS, JS-OSINT, краулер и фаззинг выполняются только по apex-домену; HTTP-заголовки, TLS и сравнение ролей проверяют apex и поддомены в пределах лимита `maxLiveHosts` (`--max-hosts`, по умолчанию 25 целей всего, то есть apex + до 24 поддоменов).
 * Краулер соблюдает `robots.txt`, остаётся в пределах origin и никогда не отправляет формы — только собирает инвентарь для ручной проверки. JS-endpoint'ы извлекаются из уже загруженных скриптов и не вызываются.
 * API discovery пассивен: использует только `GET`/`HEAD`/`OPTIONS`, GraphQL introspection — read-only GET-запрос; найденные endpoint'ы не атакуются и значения параметров не подставляются.
 * Фреймворк проверок C2.1 выполняет пассивную `http.security-txt`, активные проверки требуют `--active`, а HTTP-клиент в safe mode всё равно пропускает только `GET`/`HEAD`/`OPTIONS`. C2.2 добавляет пассивные `headers.csp`, `headers.hsts`, `headers.clickjacking`, `cors.policy`, `cookies.flags`, `redirects.open` и `csrf.tokens`: они делают один GET базовой страницы (CSRF — только по инвентарю), а open redirect проверяет `Location` без перехода на внешний хост. C2.3a добавляет активную `xss.reflected`: уникальный payload подставляется в query-параметры из инвентаря, запросы только `GET`, находка создаётся лишь при точном неэкранированном отражении в HTML. C2.3b добавляет `sqli.error` (сигнатуры SQL-ошибок, которых не было в baseline, с повтором) и `sqli.time` (`SLEEP`/`pg_sleep`/`WAITFOR` с подтверждением задержки); time-based может замедлить скан на несколько секунд. C2.3c добавляет `lfi.traversal` (traversal-payload'ы и сигнатуры `/etc/passwd`/`win.ini` с повтором) и `ssrf.oob` (локальный OOB-listener и подтверждение по фактическому callback); SSRF по умолчанию не выходит в интернет, но при `callbackBase`/`listenHost` на внешний адрес listener становится доступен из сети — это явный opt-in. C2.4 добавляет контроль доступа: `access.forced-browsing` (гостевой GET чувствительных путей), `access.idor` (сравнение ролей на object URL и роль-матрица), `access.methods` (только `OPTIONS`, без изменяющих запросов) и пассивный `access.mass-assignment`; для гостевых проверок нужен `guest`-профиль. C2.5 добавляет `auth.jwt` (alg:none/подпись/exp без сохранения токена), `auth.session` (токены в URL, широкий Domain cookie и ручной чек-лист по session fixation/logout/MFA) и opt-in `auth.default-creds` (только POST, отдельный клиент, `maxAttempts`/`delayMs`, без сохранения пароля). C2.6 добавляет `upload.surface` (file-формы, multipart и upload-endpoint'ы), opt-in `upload.probe` (безвредный `.txt` с маркером и предупреждением об очистке) и `race.surface` (купон/перевод/оплата/голос — только ручная проверка, без параллельных изменяющих запросов). C2.7 добавляет `cve.inventory` (пассивные CVE из офлайн-кэша OSV/NVD и `npm audit`, только точные версии/диапазоны, версия и источник в evidence) и opt-in `cve.nuclei` (только CVE-шаблоны, без interactsh и intrusive/bruteforce/fuzz/dos, результат — кандидат на ручное подтверждение). Каждая проверка ограничена `checks.maxRequestsPerCheck` и общим rate limit, evidence обрезается по размеру тела и не содержит секретных заголовков или значений cookie.
@@ -526,7 +537,7 @@ scans/
         ├── findings.json                 # Стабильный JSON-экспорт (--format json)
         ├── findings.sarif                # SARIF 2.1.0 для CI (--format sarif)
         ├── artifacts.json                # Манифест CI-артефактов: пути, размеры, SHA-256
-        └── report.html                   # Интерактивный HTML-дашборд
+        └── report.html                   # Автономный HTML-отчёт (без CDN и JS)
 ```
 
 ### Структура проекта
@@ -540,13 +551,16 @@ scans/
 ├── lib/
 │   ├── tools.js        # Общие утилиты: запуск процессов, экранирование, DNS-хелперы
 │   ├── config.js       # Конфиг и CLI-флаги
+│   ├── finding.js      # Модель Finding v2: normalizeFinding, validateFinding, severityRank
+│   ├── scope.js        # Scope guard: allowlist доменов/IP и проверка URL
+│   ├── http.js         # Безопасный HTTP-клиент: scope, auth, rate limit, лимиты, редиректы
 │   ├── auth.js         # Auth-профили (cookie/header/token), роли и их сравнение
 │   ├── findings.js     # Классификация находок по заголовкам и ffuf
 │   ├── crawl.js        # Same-origin краулер: robots/sitemap, ссылки, формы, скрипты, JS endpoints
 │   ├── api.js          # API discovery: OpenAPI/Swagger, GraphQL introspection, проверка endpoint'ов
 │   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
 │   ├── evidence.js     # Evidence-артефакты и redaction: заголовки, URL, токены, cookie, PII
-│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.2-C2.7
+│   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.1-C2.7
 │   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
 │   ├── diff.js         # Сравнение находок между прогонами и с baseline
 │   ├── notify.js       # Webhook/Telegram-уведомления: payload, policy, env, безопасная доставка
