@@ -253,6 +253,30 @@ test("renderReport показывает инвентарь технологий"
     assert.ok(html.includes("npm audit"));
 });
 
+test("renderReport маскирует legacy-секреты JS-OSINT и query-токены скриптов", () => {
+    const key = "aZ9xQ2mN7pL4kR8tW1vB6yC3";
+    const telegram = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";
+    const html = renderReport({
+        domain: "example.test",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        findings: [],
+        jsSecrets: [
+            {
+                script: "https://example.test/app.js?token=script-secret",
+                type: "Potential Key",
+                matches: [`apiKey": "${key}"`, `bot = "${telegram}"`],
+            },
+        ],
+        jsEndpoints: [],
+    });
+
+    assert.ok(!html.includes(key));
+    assert.ok(!html.includes(telegram));
+    assert.ok(!html.includes("script-secret"));
+    assert.ok(html.includes("[redacted]"));
+    assert.ok(html.includes("[redacted-telegram-token]"));
+});
+
 test("renderReport корректно работает с пустым summary", () => {
     const html = renderReport({ domain: "example.com", findings: [] });
 

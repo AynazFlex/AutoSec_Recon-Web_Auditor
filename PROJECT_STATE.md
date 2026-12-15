@@ -62,7 +62,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (266 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (268 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -144,12 +144,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 согласования, чтобы не ослабить безопасность и не сломать тесты/стенды):
 
 1. Auth поверх plain HTTP: `lib/http.js` проверяет TLS-режим, но не протокол. При strict TLS и fallback/redirect на `http://` учётные данные сейчас уйдут без шифрования (сканер печатает предупреждение для HTTP-цели). Нужно решить, запрещать ли передачу auth по HTTP (сейчас на это опираются локальные HTTP-стенды и E2E-фикстуры).
-2. `summary.jsSecrets`: ключи/секреты из JS-бандлов попадают в `summary.json`/HTML без redaction (в отчёт — как есть). Стоит маскировать значения или ограничить вывод.
-3. `web_scanner.js` при standalone-запуске переиспользует каталог последнего `run_*`, а не создаёт новый (повторный запуск перезаписывает прогон; `scanner.js` создаёт новый).
-4. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
-5. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
+2. `web_scanner.js` при standalone-запуске переиспользует каталог последнего `run_*`, а не создаёт новый (повторный запуск перезаписывает прогон; `scanner.js` создаёт новый).
+3. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
+4. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
 
 ## Журнал сессий
+
+### 2026-12-15 (redaction JS-OSINT)
+
+- Задача: маскировать секреты JS-OSINT в `summary.json`, `findings.json` и HTML-отчёте (пункт 2 бэклога аудита).
+- Статус: done.
+- Изменено: `lib/evidence.js` (`REDACTED_TELEGRAM`, `TELEGRAM_TOKEN_PATTERN`; `redactQuotedPairs` маскирует `key: "value"`/`"key": "value"`/фрагменты без открывающей кавычки; `redactStrongColonPairs` для `secret: '...'`; `BEARER_PATTERN` больше не принимает `token = "..."` за схему авторизации и не оставляет значение открытым); `web_scanner.js` (`scanJsContent` сохраняет только `key: [redacted]`/`[redacted-telegram-token]`, URL скрипта маскируется через `redactUrl`, evidence/id находок используют безопасный URL); `lib/report.js` (защита на границе рендера: `matches` проходят `redactText`, `script` — `redactUrl`); `tests/evidence.test.js` (+1 тест), `tests/report.test.js` (+1 тест), `tests/smoke.test.js` (в `/app.js` добавлены ключ и Telegram-токен; проверяется отсутствие значений в `summary.json`, `findings.json`, `report.html` и наличие замаскированных записей); `README.md`, этот файл.
+- Проверки: `npm run check` — 268/268 тестов, синтаксис, `bash -n`, `npm audit` 0 уязвимостей; `node --test tests/smoke.test.js` — OK.
+- Следующий шаг: при необходимости — следующий пункт «Ближайших задач» (требует решения по политике auth-over-HTTP или отдельного согласования).
+- Блокеры: нет.
+- Примечание: API-пути (`/api/v1/...`) не считаются секретами и остаются в `jsSecrets`; маскируются только ключи/токены и чувствительные query-параметры URL. Legacy-сводки (со старыми незамаскированными значениями) тоже безопасны при рендере HTML.
 
 ### 2026-12-15 (финальный аудит)
 

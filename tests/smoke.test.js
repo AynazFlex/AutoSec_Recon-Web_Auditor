@@ -300,7 +300,9 @@ test(
                     'fetch("/api/v1/users?page=1&limit=20", { method: "POST" });' +
                         'axios.get("/api/v1/items");' +
                         '$.ajax({ url: "/internal/stats" });' +
-                        'const external = "https://other.test/api/secret";'
+                        'const external = "https://other.test/api/secret";' +
+                        'const apiKey = "aZ9xQ2mN7pL4kR8tW1vB6yC3";' +
+                        'const bot = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";'
                 );
                 return;
             }
@@ -426,6 +428,34 @@ test(
             assert.ok(
                 !summaryText.includes("Bearer smoke"),
                 "токен не должен попадать в summary"
+            );
+            assert.ok(
+                !summaryText.includes("aZ9xQ2mN7pL4kR8tW1vB6yC3"),
+                "ключ из JS не должен попадать в summary"
+            );
+            assert.ok(
+                !summaryText.includes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"),
+                "Telegram-токен из JS не должен попадать в summary"
+            );
+            assert.ok(
+                summary.jsSecrets.some(
+                    (entry) =>
+                        entry.type === "Potential Key" &&
+                        entry.matches.some((match) =>
+                            match.includes("[redacted]")
+                        )
+                ),
+                "ключ из JS должен быть обнаружен в замаскированном виде"
+            );
+            assert.ok(
+                summary.jsSecrets.some(
+                    (entry) =>
+                        entry.type === "Telegram Bot" &&
+                        entry.matches.includes(
+                            "[redacted-telegram-token]"
+                        )
+                ),
+                "Telegram-токен должен быть обнаружен в замаскированном виде"
             );
             assert.equal(summary.tlsHosts.length, 1);
             assert.equal(summary.tlsHosts[0].url, `https://127.0.0.1:${port}`);
@@ -754,7 +784,10 @@ test(
             assert.ok(fs.existsSync(sarifPath));
             assert.ok(fs.existsSync(baselinePath));
 
-            const exported = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
+            const exportedText = fs.readFileSync(jsonPath, "utf-8");
+            assert.ok(!exportedText.includes("aZ9xQ2mN7pL4kR8tW1vB6yC3"));
+            assert.ok(!exportedText.includes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"));
+            const exported = JSON.parse(exportedText);
             assert.equal(exported.schemaVersion, "1.0");
             assert.equal(exported.target.domain, "smoke.local");
             assert.equal(exported.counts.total, summary.findings.length);
@@ -786,6 +819,9 @@ test(
             assert.ok(report.includes("Технологии и зависимости"));
             assert.ok(report.includes("Advisories (CVE/OSV)"));
             assert.ok(report.includes("JS endpoints"));
+            assert.ok(!report.includes("aZ9xQ2mN7pL4kR8tW1vB6yC3"));
+            assert.ok(!report.includes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"));
+            assert.ok(report.includes("[redacted-telegram-token]"));
             assert.ok(report.includes("/api/v1/users?page=1&amp;limit=20"));
             assert.ok(report.includes("smoke.local"));
             assert.ok(!report.includes("cdn.tailwindcss.com"));

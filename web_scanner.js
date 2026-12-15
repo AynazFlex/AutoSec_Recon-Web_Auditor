@@ -40,6 +40,7 @@ import {
     runChecks,
 } from "./lib/checks/index.js";
 import { compareFindings, findPreviousRunDir } from "./lib/diff.js";
+import { REDACTED, REDACTED_TELEGRAM, redactUrl } from "./lib/evidence.js";
 import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
@@ -714,6 +715,7 @@ async function detectCMS(baseUrl) {
 }
 
 function scanJsContent(scriptUrl, content, seenMatches, pageUrl, seenEndpoints) {
+    const safeScriptUrl = redactUrl(scriptUrl);
     const pushUnique = (type, matches, limit = 3) => {
         const unique = [];
         for (const match of matches) {
@@ -733,7 +735,7 @@ function scanJsContent(scriptUrl, content, seenMatches, pageUrl, seenEndpoints) 
     );
     if (apiPaths.length > 0) {
         scanSummary.jsSecrets.push({
-            script: scriptUrl,
+            script: safeScriptUrl,
             type: "API Path",
             matches: apiPaths,
         });
@@ -744,43 +746,45 @@ function scanJsContent(scriptUrl, content, seenMatches, pageUrl, seenEndpoints) 
     const keys = [];
     for (const match of content.matchAll(keyPattern)) {
         if (shannonEntropy(match[2]) >= 3.2) {
-            keys.push(match[0].slice(0, 140));
+            keys.push(`${match[1]}: ${REDACTED}`);
         }
     }
     const uniqueKeys = pushUnique("Potential Key", keys);
     if (uniqueKeys.length > 0) {
         scanSummary.jsSecrets.push({
-            script: scriptUrl,
+            script: safeScriptUrl,
             type: "Potential Key",
             matches: uniqueKeys,
         });
         add({
-            id: `js.key.${scriptUrl}`,
+            id: `js.key.${safeScriptUrl}`,
             title: "Возможный секрет в JavaScript",
             severity: "high",
             category: "js",
-            evidence: `${scriptUrl}: ${uniqueKeys.slice(0, 2).join(", ")}`,
+            evidence: `${safeScriptUrl}: ${uniqueKeys.slice(0, 2).join(", ")}`,
             recommendation:
                 "Вынесите секреты на сервер, смените ключи и добавьте их в .gitignore.",
         });
     }
 
+    const telegramMatches =
+        content.match(/\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g) || [];
     const telegramTokens = pushUnique(
         "Telegram Bot",
-        content.match(/\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g) || []
+        telegramMatches.map(() => REDACTED_TELEGRAM)
     );
     if (telegramTokens.length > 0) {
         scanSummary.jsSecrets.push({
-            script: scriptUrl,
+            script: safeScriptUrl,
             type: "Telegram Bot",
             matches: telegramTokens,
         });
         add({
-            id: `js.telegram.${scriptUrl}`,
+            id: `js.telegram.${safeScriptUrl}`,
             title: "Токен Telegram-бота в JavaScript",
             severity: "high",
             category: "js",
-            evidence: `${scriptUrl}: ${telegramTokens[0]}`,
+            evidence: `${safeScriptUrl}: ${telegramTokens[0]}`,
             recommendation:
                 "Отзовите токен через @BotFather и перенесите работу с API на сервер.",
         });

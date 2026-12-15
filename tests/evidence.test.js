@@ -80,6 +80,34 @@ test("redactUrl маскирует userinfo и секретные query/hash-п�
     assert.ok(!redactUrl("not a url?token=abc").includes("abc"));
 });
 
+test("redactText маскирует JS-присваивания, Telegram-токены и не ломается на повторе", () => {
+    const key = "aZ9xQ2mN7pL4kR8tW1vB6yC3";
+    const telegram = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";
+    const input = [
+        `token = "${key}"`,
+        `const apiKey = "${key}";`,
+        `secret: '${key}'`,
+        'apiKey": "0123456789abcdef0123"',
+        `const bot = "${telegram}";`,
+        "Token abc",
+        "signature etc-passwd: root:x:0:0",
+    ].join("\n");
+
+    const redacted = redactText(input);
+
+    assert.ok(!redacted.includes(key), "ключ не должен оставаться в тексте");
+    assert.ok(
+        !redacted.includes("0123456789abcdef0123"),
+        "фрагмент без открывающей кавычки тоже маскируется"
+    );
+    assert.ok(!redacted.includes(telegram), "Telegram-токен маскируется");
+    assert.ok(redacted.includes("[redacted-telegram-token]"));
+    assert.ok(redacted.includes('token = "[redacted]"'));
+    assert.ok(redacted.includes("Token [redacted]"));
+    assert.ok(redacted.includes("signature etc-passwd: root:x:0:0"));
+    assert.equal(redactText(redacted), redacted, "redaction идемпотентна");
+});
+
 test("redactText маскирует токены, cookie, JWT и PII, но не портит evidence", () => {
     const input = [
         "Authorization: Bearer abcdef123456",
