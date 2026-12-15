@@ -190,6 +190,22 @@ const ALLOW_INSECURE_AUTH =
 // auth.allowInsecureTls / --insecure-auth-tls или профильный allowInsecureTls.
 const AUTH_TLS_MODE =
     HAS_AUTH && !ALLOW_INSECURE_AUTH ? "strict" : "lenient";
+const ALLOW_INSECURE_AUTH_HTTP =
+    config.auth.allowInsecureHttp === true ||
+    ACTIVE_AUTH.allowInsecureHttp === true;
+const AUTH_PROFILES_WITH_CREDENTIALS = AUTH_PROFILES.filter(
+    (profile) => Object.keys(profile.headers).length > 0
+);
+const HAS_ANY_AUTH =
+    HAS_AUTH || AUTH_PROFILES_WITH_CREDENTIALS.length > 0;
+const HTTP_AUTH_BLOCKED_PROFILES = AUTH_PROFILES_WITH_CREDENTIALS.filter(
+    (profile) =>
+        !ALLOW_INSECURE_AUTH_HTTP &&
+        profile.allowInsecureHttp !== true
+).map((profile) => profile.name);
+const HTTP_AUTH_BLOCKED =
+    HTTP_AUTH_BLOCKED_PROFILES.length > 0 ||
+    (HAS_AUTH && !ALLOW_INSECURE_AUTH_HTTP);
 
 // Scope: целевой домен с поддоменами + явно разрешённый хост стенда.
 const scopeAllow = [];
@@ -215,6 +231,7 @@ const httpClientOptions = {
             {
                 headers: profile.headers,
                 allowInsecureTls: profile.allowInsecureTls,
+                allowInsecureHttp: profile.allowInsecureHttp,
             },
         ])
     ),
@@ -225,6 +242,7 @@ const httpClientOptions = {
     rate: 10,
     tls: AUTH_TLS_MODE,
     allowInsecureAuth: ALLOW_INSECURE_AUTH,
+    allowInsecureHttp: ALLOW_INSECURE_AUTH_HTTP,
 };
 
 const httpClient = createHttpClient({
@@ -523,7 +541,11 @@ async function fuzzWebFiles(baseUrl) {
         String(config.ffuf.timeoutSeconds),
         "-mc",
         "200,204,301,302,401,403",
-        ...buildFfufAuthArgs(ACTIVE_AUTH, { tlsMode: AUTH_TLS_MODE }),
+        ...buildFfufAuthArgs(ACTIVE_AUTH, {
+            tlsMode: AUTH_TLS_MODE,
+            url: baseUrl,
+            allowInsecureHttp: ALLOW_INSECURE_AUTH_HTTP,
+        }),
         "-o",
         jsonResult,
         "-of",
@@ -1189,9 +1211,20 @@ async function main() {
         : await probeTarget();
     console.log(`\x1b[32m[START] Запуск веб-аудита для: ${baseUrl}\x1b[0m`);
 
-    if (HAS_AUTH && /^http:\/\//i.test(baseUrl)) {
+    if (/^http:\/\//i.test(baseUrl) && HAS_ANY_AUTH) {
+        if (HTTP_AUTH_BLOCKED) {
+            const profiles =
+                HTTP_AUTH_BLOCKED_PROFILES.length > 0
+                    ? HTTP_AUTH_BLOCKED_PROFILES.join(", ")
+                    : ACTIVE_PROFILE_NAME || "default";
+            console.error(
+                `\x1b[31m[-] Цель доступна только по plain HTTP: передача учётных данных (профили: ${profiles}) запрещена без явного opt-in. Используйте --insecure-auth-http или auth.allowInsecureHttp (только для доверенных локальных стендов).\x1b[0m`
+            );
+            logStream?.end();
+            return 1;
+        }
         console.warn(
-            "\x1b[33m[!] Цель доступна по HTTP: учётные данные (cookie/заголовки) будут переданы без TLS. Используйте это только на доверенных стендах.\x1b[0m"
+            "\x1b[33m[!] Цель доступна по plain HTTP: передача учётных данных явно разрешена (--insecure-auth-http / auth.allowInsecureHttp) без TLS. Используйте это только на доверенных стендах.\x1b[0m"
         );
     }
 

@@ -7,6 +7,7 @@ import {
     DEFAULT_MAX_BODY_BYTES,
     SAFE_METHODS,
 } from "../lib/http.js";
+import { authAllowedForUrl } from "../lib/auth.js";
 import { createScope } from "../lib/scope.js";
 
 function listen(server, host) {
@@ -45,6 +46,7 @@ test("клиент отправляет запрос и учётные данн�
             scope: loopbackScope(),
             auth: { Cookie: "session=secret", Authorization: "Bearer token" },
             rate: 0,
+            allowInsecureHttp: true,
         });
 
         const response = await client.get(`http://127.0.0.1:${port}/`);
@@ -61,10 +63,60 @@ test("клиент отправляет запрос и учётные данн�
     }
 });
 
-test("auth не уходит при lenient TLS без явного opt-in", async () => {
-    let seenCookie = null;
+test("authAllowedForUrl: strict TLS для HTTPS и явный opt-in для HTTP/lenient", () => {
+    assert.equal(authAllowedForUrl("https://example.test/", {}), true);
+    assert.equal(
+        authAllowedForUrl("https://example.test/", { tlsMode: "lenient" }),
+        false
+    );
+    assert.equal(
+        authAllowedForUrl("https://example.test/", {
+            tlsMode: "lenient",
+            allowInsecureAuth: true,
+        }),
+        true
+    );
+    assert.equal(
+        authAllowedForUrl("https://example.test/", {
+            tlsMode: "lenient",
+            profile: { allowInsecureTls: true },
+        }),
+        true
+    );
+    assert.equal(
+        authAllowedForUrl("http://example.test/", { tlsMode: "strict" }),
+        false
+    );
+    assert.equal(
+        authAllowedForUrl("http://example.test/", {
+            tlsMode: "strict",
+            allowInsecureAuth: true,
+            profile: { allowInsecureTls: true },
+        }),
+        false,
+        "strict/lenient TLS не разрешают auth по plain HTTP"
+    );
+    assert.equal(
+        authAllowedForUrl("http://example.test/", {
+            allowInsecureHttp: true,
+        }),
+        true
+    );
+    assert.equal(
+        authAllowedForUrl("http://example.test/", {
+            profile: { allowInsecureHttp: true },
+        }),
+        true
+    );
+});
+
+test("auth не уходит по plain HTTP без явного opt-in", async () => {
+    let seen = null;
     const server = http.createServer((req, res) => {
-        seenCookie = req.headers.cookie ?? null;
+        seen = {
+            cookie: req.headers.cookie ?? null,
+            authorization: req.headers.authorization ?? null,
+        };
         res.end("ok");
     });
     const port = await listen(server, "127.0.0.1");
@@ -72,19 +124,21 @@ test("auth не уходит при lenient TLS без явного opt-in", asy
     try {
         const client = createHttpClient({
             scope: loopbackScope(),
-            auth: { Cookie: "session=secret" },
+            auth: {
+                Cookie: "session=secret",
+                Authorization: "Bearer token",
+            },
             rate: 0,
-            tls: "lenient",
         });
 
         await client.get(`http://127.0.0.1:${port}/`);
-        assert.equal(seenCookie, null, "cookie не должен уходить при lenient TLS");
+        assert.deepEqual(seen, { cookie: null, authorization: null });
     } finally {
         await close(server);
     }
 });
 
-test("allowInsecureAuth разрешает auth при lenient TLS", async () => {
+test("allowInsecureHttp разрешает auth по plain HTTP", async () => {
     let seenCookie = null;
     const server = http.createServer((req, res) => {
         seenCookie = req.headers.cookie ?? null;
@@ -99,6 +153,7 @@ test("allowInsecureAuth разрешает auth при lenient TLS", async () =>
             rate: 0,
             tls: "lenient",
             allowInsecureAuth: true,
+            allowInsecureHttp: true,
         });
 
         await client.get(`http://127.0.0.1:${port}/`);
@@ -213,6 +268,7 @@ test("редирект внутри scope следует и сохраняет �
             scope: loopbackScope(),
             auth: { Cookie: "session=secret" },
             rate: 0,
+            allowInsecureHttp: true,
         });
 
         const response = await client.get(`http://127.0.0.1:${port}/start`);
@@ -483,6 +539,7 @@ test("auth-профили изолированы и не смешиваются 
                 },
             },
             rate: 0,
+            allowInsecureHttp: true,
         });
         const url = `http://127.0.0.1:${port}/`;
 
@@ -528,7 +585,7 @@ test("неизвестный профиль отклоняется без зап
     }
 });
 
-test("профиль может явно разрешить auth при lenient TLS", async () => {
+test("профиль может явно разрешить auth по plain HTTP", async () => {
     const seen = [];
     const server = http.createServer((req, res) => {
         seen.push(req.headers.cookie ?? null);
@@ -539,12 +596,11 @@ test("профиль может явно разрешить auth при lenient 
     try {
         const client = createHttpClient({
             scope: loopbackScope(),
-            tls: "lenient",
             authProfiles: {
                 strict: { headers: { Cookie: "strict=1" } },
                 insecure: {
                     headers: { Cookie: "insecure=1" },
-                    allowInsecureTls: true,
+                    allowInsecureHttp: true,
                 },
             },
             rate: 0,
@@ -577,6 +633,7 @@ test("defaultProfile задаёт профиль для запросов без 
             },
             defaultProfile: "user",
             rate: 0,
+            allowInsecureHttp: true,
         });
 
         await client.get(`http://127.0.0.1:${port}/`);

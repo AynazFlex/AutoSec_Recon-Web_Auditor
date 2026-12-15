@@ -41,6 +41,31 @@ test("normalizeAuth сохраняет opt-in для auth при lenient TLS", (
     );
 });
 
+test("normalizeAuth сохраняет opt-in для auth по plain HTTP", () => {
+    assert.equal(normalizeAuth({}).allowInsecureHttp, false);
+    assert.equal(
+        normalizeAuth({ allowInsecureHttp: true }).allowInsecureHttp,
+        true
+    );
+    assert.equal(
+        normalizeAuth({ allowInsecureHttp: "yes" }).allowInsecureHttp,
+        false
+    );
+
+    const auth = normalizeAuth({
+        cookie: "a=1",
+        allowInsecureHttp: true,
+        profiles: {
+            user: { cookie: "u=1", allowInsecureHttp: true },
+            admin: { token: "t" },
+        },
+    });
+    assert.equal(auth.profiles.default.allowInsecureHttp, true);
+    assert.equal(auth.profiles.user.allowInsecureHttp, true);
+    assert.equal(auth.profiles.admin.allowInsecureHttp, false);
+    assert.equal(auth.profiles.user.allowInsecureTls, false);
+});
+
 test("buildAuthHeaders объединяет cookie и базовые заголовки", () => {
     const headers = buildAuthHeaders(
         { cookie: "session=abc", headers: { Authorization: "Bearer t" } },
@@ -83,6 +108,32 @@ test("buildFfufAuthArgs не включает -k при strict TLS с учётн
         []
     );
     assert.deepEqual(buildFfufAuthArgs({}, { tlsMode: "lenient" }), ["-k"]);
+
+    const httpStrict = buildFfufAuthArgs(auth, {
+        tlsMode: "strict",
+        url: "http://example.test/",
+    });
+    assert.deepEqual(httpStrict, [], "auth по HTTP не передаётся без opt-in");
+
+    assert.ok(
+        buildFfufAuthArgs(auth, {
+            tlsMode: "strict",
+            url: "http://example.test/",
+            allowInsecureHttp: true,
+        }).includes("-H")
+    );
+    assert.ok(
+        buildFfufAuthArgs(
+            { ...auth, allowInsecureHttp: true },
+            { tlsMode: "strict", url: "http://example.test/" }
+        ).includes("-H")
+    );
+    assert.ok(
+        buildFfufAuthArgs(auth, {
+            tlsMode: "strict",
+            url: "https://example.test/",
+        }).includes("-H")
+    );
 });
 
 test("buildAuthHeaders не добавляет пустые значения", () => {

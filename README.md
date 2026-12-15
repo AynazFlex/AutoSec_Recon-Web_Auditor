@@ -190,6 +190,7 @@ npm run check
     "cookie": "",
     "headers": {},
     "allowInsecureTls": false,
+    "allowInsecureHttp": false,
     "profiles": {}
   },
   "ffuf": { "threads": 20, "rate": 50, "timeoutSeconds": 10, "wordlist": "wordlists/common.txt" },
@@ -283,6 +284,9 @@ node scanner.js example.com --config ./config.local.json
 # Self-signed стенд: разрешить auth при lenient TLS (небезопасно)
 ./run.sh staging.example.com --cookie "session=abc" --insecure-auth-tls
 
+# Локальный plain HTTP стенд: явно разрешить auth по HTTP (небезопасно)
+./run.sh local.example --cookie "session=abc" --insecure-auth-http
+
 # Машиночитаемые отчёты для CI и baseline известных находок
 ./run.sh example.com --format html,json,sarif --baseline baseline.json
 
@@ -317,7 +321,7 @@ node scanner.js example.com --config ./config.local.json
 ./run.sh example.com --active
 ```
 
-Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--format`, `--baseline`, `--notify`, `--notify-policy`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--check`, `--dry-run`, `--active`, `--full-ports`, `--no-nmap`, `-h/--help`.
+Доступные флаги: `--config`, `--max-hosts`, `--rate`, `--threads`, `--timeout`, `--wordlist`, `--cookie`, `--header`, `--auth-profile`, `--insecure-auth-tls`, `--insecure-auth-http`, `--format`, `--baseline`, `--notify`, `--notify-policy`, `--crawl-depth`, `--crawl-pages`, `--no-crawl`, `--api-candidates`, `--no-api`, `--project`, `--advisories`, `--no-npm-audit`, `--no-inventory`, `--check`, `--dry-run`, `--active`, `--full-ports`, `--no-nmap`, `-h/--help`.
 
 Флаг `--format` принимает список через запятую: `html`, `json`, `sarif`. По умолчанию пишется только HTML-отчёт. `findings.json` использует стабильную схему (`schemaVersion`, `generator`, `target`, `counts`, `findings`), `findings.sarif` — SARIF 2.1.0 для GitHub Code Scanning и других CI.
 
@@ -389,9 +393,9 @@ SSRF-проверка `ssrf.oob` по умолчанию поднимает list
 
 `callbackBase` должен указывать на этот же listener (или на ваш OOB-сервис с тем же путём `/ssrf/<token>`), иначе подтверждение невозможно. Не направляйте callback на внутренние сервисы цели: listener отвечает `204` и не выполняет запросов дальше.
 
-Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTPS-запросы и ffuf используют strict TLS (проверку сертификата); для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. Для HTTP-цели (без TLS) учётные данные передаются по незашифрованному соединению — сканер предупреждает об этом, используйте такой режим только на доверенных локальных стендах. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`) через `--config config.local.json`, а не CLI: аргументы командной строки видны в списке процессов.
+Cookie и заголовки передаются в HTTP-запросы и ffuf только для целевого домена и его поддоменов. На сторонние CDN/JS-хосты они не отправляются. При наличии auth-данных HTTPS-запросы и ffuf используют strict TLS (проверку сертификата); для самоподписанных стендов auth при lenient TLS включается только явно через `--insecure-auth-tls` или `auth.allowInsecureTls`. По plain HTTP (включая HTTP-hop после редиректа https→http) учётные данные по умолчанию **не отправляются**: если auth задан, а цель доступна только по `http://`, сканер завершается с ошибкой до сетевых запросов. Для доверенных локальных стендов передачу auth по HTTP можно явно разрешить через `--insecure-auth-http`, `auth.allowInsecureHttp` или `auth.profiles.<name>.allowInsecureHttp`; сканер выводит предупреждение о незашифрованном соединении. Для секретов лучше использовать отдельный `config.local.json` (добавлен в `.gitignore`) через `--config config.local.json`, а не CLI: аргументы командной строки видны в списке процессов.
 
-Профили ролей задаются в `auth.profiles`; у каждого профиля свои `cookie`, `headers` или `token` (сокращение для `Authorization: Bearer`). `--auth-profile <name>` выбирает профиль для основного скана, а при наличии двух и более профилей сканер сравнивает ответы по ролям и показывает различия в статусах как info-находки. Заголовки разных профилей не смешиваются, а учётные данные не попадают в `summary.json`, отчёт и экспорт.
+Профили ролей задаются в `auth.profiles`; у каждого профиля свои `cookie`, `headers` или `token` (сокращение для `Authorization: Bearer`). `--auth-profile <name>` выбирает профиль для основного скана, а при наличии двух и более профилей сканер сравнивает ответы по ролям и показывает различия в статусах как info-находки. Заголовки разных профилей не смешиваются, а учётные данные не попадают в `summary.json`, отчёт и экспорт. Профиль может локально переопределить opt-in для TLS/HTTP: `allowInsecureTls` и `allowInsecureHttp`.
 
 ```json
 "auth": {

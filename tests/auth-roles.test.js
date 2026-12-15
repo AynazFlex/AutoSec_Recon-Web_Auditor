@@ -112,6 +112,7 @@ test(
                     "1",
                     "--wordlist",
                     wordlist,
+                    "--insecure-auth-http",
                 ],
                 { SCAN_BASE_URL: baseUrl }
             );
@@ -167,6 +168,51 @@ test(
                     `сервер должен получить запрос с ролью ${role}`
                 );
             }
+        } finally {
+            await close(server);
+            fs.rmSync(workDir, { recursive: true, force: true });
+        }
+    }
+);
+
+test(
+    "auth по plain HTTP без opt-in блокируется до сетевых запросов",
+    { timeout: 60_000 },
+    async () => {
+        const workDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), "autosec-http-auth-")
+        );
+        let hits = 0;
+        const server = http.createServer((req, res) => {
+            hits += 1;
+            res.end("ok");
+        });
+        server.on("clientError", (_error, socket) => socket.destroy());
+
+        try {
+            const port = await listen(server);
+            const baseUrl = `http://127.0.0.1:${port}`;
+
+            const result = await runScanner(
+                workDir,
+                [
+                    "http-auth.local",
+                    "--max-hosts",
+                    "1",
+                    "--timeout",
+                    "1",
+                    "--cookie",
+                    "session=secret",
+                ],
+                { SCAN_BASE_URL: baseUrl }
+            );
+
+            assert.notEqual(result.code, 0, "сканер должен завершиться ошибкой");
+            assert.ok(
+                result.stderr.includes("--insecure-auth-http"),
+                `в stderr должна быть подсказка про opt-in: ${result.stderr}`
+            );
+            assert.equal(hits, 0, "учётные данные не должны уйти по HTTP");
         } finally {
             await close(server);
             fs.rmSync(workDir, { recursive: true, force: true });

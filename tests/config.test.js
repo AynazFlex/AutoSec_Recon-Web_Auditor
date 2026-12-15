@@ -181,6 +181,17 @@ test("CLI включает небезопасный auth при lenient TLS", ()
     assert.equal(loadConfig(missingConfig).auth.allowInsecureTls, false);
 });
 
+test("CLI включает небезопасный auth по plain HTTP", () => {
+    const config = loadConfig({
+        ...missingConfig,
+        cookie: "session=abc",
+        "insecure-auth-http": true,
+    });
+
+    assert.equal(config.auth.allowInsecureHttp, true);
+    assert.equal(loadConfig(missingConfig).auth.allowInsecureHttp, false);
+});
+
 test("неизвестные форматы игнорируются, пустой список даёт html", () => {
     const config = loadConfig({
         ...missingConfig,

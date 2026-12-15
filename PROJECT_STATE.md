@@ -24,7 +24,7 @@
 - TLS-аудит apex и поддоменов в пределах `maxLiveHosts` (по умолчанию 25 целей всего, то есть apex + до 24 поддоменов; `lib/tls.js`): статус, издатель, срок действия, предупреждение об истечении за 30 дней.
 - Логика находок вынесена в `lib/findings.js`: заголовки, critical/medium/info для ffuf.
 - Интеграционный smoke (`tests/smoke.test.js`): локальный HTTP-стенд, полный прогон `web_scanner.js`, проверка summary, auth-заголовков и отчёта.
-- Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN; при auth используется strict TLS, lenient — только через `--insecure-auth-tls`.
+- Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN; при auth используется strict TLS, lenient — только через `--insecure-auth-tls`. По plain HTTP (включая HTTP-hop редиректа) auth по умолчанию не передаётся, включая ffuf; для локальных стендов нужен явный opt-in `--insecure-auth-http` / `auth.allowInsecureHttp` (или профильный `allowInsecureHttp`), иначе сканер завершается с ошибкой до сетевых запросов.
 - Полный диапазон портов: `nmap.fullPorts` + флаг `--full-ports` (1-65535).
 - Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
 - Санитизация Metasploit RC.
@@ -62,7 +62,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (268 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (272 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -143,12 +143,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 выполнен. Возможные улучшения (не блокируют релиз, решения требуют явного
 согласования, чтобы не ослабить безопасность и не сломать тесты/стенды):
 
-1. Auth поверх plain HTTP: `lib/http.js` проверяет TLS-режим, но не протокол. При strict TLS и fallback/redirect на `http://` учётные данные сейчас уйдут без шифрования (сканер печатает предупреждение для HTTP-цели). Нужно решить, запрещать ли передачу auth по HTTP (сейчас на это опираются локальные HTTP-стенды и E2E-фикстуры).
-2. `web_scanner.js` при standalone-запуске переиспользует каталог последнего `run_*`, а не создаёт новый (повторный запуск перезаписывает прогон; `scanner.js` создаёт новый).
-3. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
-4. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
+1. `web_scanner.js` при standalone-запуске переиспользует каталог последнего `run_*`, а не создаёт новый (повторный запуск перезаписывает прогон; `scanner.js` создаёт новый).
+2. `runChecks` таймаут помечает проверку, но не отменяет уже выполняющийся промис/запросы; отмена потребует AbortController в HTTP-клиенте.
+3. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
 
 ## Журнал сессий
+
+### 2026-12-15 (auth по plain HTTP: запрет по умолчанию + opt-in)
+
+- Задача: запретить передачу учётных данных по plain HTTP по умолчанию (включая redirect https→http и ffuf), оставив явный opt-in для доверенных локальных стендов.
+- Статус: done.
+- Изменено: `lib/auth.js` (`allowInsecureHttp` в нормализации профилей и merge; `authAllowedForUrl` — единая политика strict TLS/lenient/HTTP opt-in; `buildFfufAuthArgs` учитывает URL и opt-in); `lib/http.js` (`headersFor` проверяет протокол на каждом hop через `authAllowedForUrl`, профили несут `allowInsecureHttp`, новый параметр клиента `allowInsecureHttp`); `lib/config.js` / `config.json` (`auth.allowInsecureHttp`, флаг `--insecure-auth-http`, usage); `web_scanner.js` (`HTTP_AUTH_BLOCKED` — ошибка до сетевых запросов, если HTTP-цель и есть auth-профили без opt-in; предупреждение при включённом opt-in; ffuf получает URL и opt-in; профили прокидывают `allowInsecureHttp`); `tests/http.test.js` (+2 чистых/поведенческих теста, существующие HTTP-auth тесты получили явный opt-in), `tests/auth.test.js` (+1, проверки `allowInsecureHttp` и ffuf), `tests/config.test.js` (+1), `tests/auth-roles.test.js` (+1 тест блокировки без запросов, флаг для ролевого прогона), `tests/smoke.test.js` (флаг для локального HTTP-стенда), `tests/lab/e2e-runner.js` (auto-opt-in только для loopback HTTP DVWA), `README.md`, `lab/README.md`, этот файл.
+- Проверки: см. `npm run check` ниже; `node --test tests/http.test.js tests/auth.test.js tests/config.test.js` — 57/57; `node --test tests/auth-roles.test.js` — 2/2; `node --test tests/smoke.test.js` — OK; `node --test tests/lab/e2e.test.js tests/lab.test.js` — 11/11.
+- Следующий шаг: при необходимости — следующий пункт «Ближайших задач».
+- Блокеры: нет.
+- Примечание: opt-in действует и на редиректы: без него auth-заголовки не добавляются на HTTP-hop, с `--insecure-auth-http`/`auth.allowInsecureHttp` — добавляются и на HTTP-переходы. `test`-стенды и Docker-лаборатория по-прежнему работают по HTTP, но передают opt-in явно; production-цели по HTTPS используют strict TLS как раньше.
 
 ### 2026-12-15 (redaction JS-OSINT)
 

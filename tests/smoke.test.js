@@ -390,6 +390,7 @@ test(
                     "session=smoke",
                     "--header",
                     "Authorization: Bearer smoke",
+                    "--insecure-auth-http",
                     "--active",
                 ],
                 { SCAN_BASE_URL: baseUrl }

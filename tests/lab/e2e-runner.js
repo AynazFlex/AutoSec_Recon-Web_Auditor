@@ -362,7 +362,7 @@ function readJson(filePath) {
     }
 }
 
-function scannerArgs(scenario, { cookie }) {
+function scannerArgs(scenario, { cookie, baseUrl = scenario.baseUrl }) {
     const args = [
         scenario.domain,
         "--config",
@@ -383,7 +383,14 @@ function scannerArgs(scenario, { cookie }) {
     if (Number.isInteger(scenario.crawlPages) && scenario.crawlPages > 0) {
         args.push("--crawl-pages", String(scenario.crawlPages));
     }
-    if (cookie) args.push("--cookie", cookie);
+    if (cookie) {
+        args.push("--cookie", cookie);
+        // Локальный DVWA в лаборатории работает по plain HTTP; это явный
+        // opt-in только для доверенного loopback-стенда.
+        if (/^http:\/\//i.test(String(baseUrl))) {
+            args.push("--insecure-auth-http");
+        }
+    }
 
     // baseUrl передаётся через SCAN_BASE_URL, а не аргументом.
     return args;
@@ -424,7 +431,7 @@ export async function runScenario(
 
     const child = await runChild(
         process.execPath,
-        [SCANNER_PATH, ...scannerArgs(scenario, { cookie })],
+        [SCANNER_PATH, ...scannerArgs(scenario, { cookie, baseUrl })],
         { cwd: workspace, env, timeoutMs }
     );
     const runDir = findRunDir(workspace, scenario.domain);

@@ -128,6 +128,7 @@ DVWA отвечает после логина; чтобы проверять а�
 SCAN_BASE_URL=http://127.0.0.1:4280 \
   node web_scanner.js dvwa.local \
   --cookie "PHPSESSID=<из браузера>; security=low" \
+  --insecure-auth-http \
   --active --check xss.reflected
 ```
 
