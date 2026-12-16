@@ -1,5 +1,39 @@
 # Учебные заметки
 
+## 2026-12-16 — `/_next/image` попадал в upload-endpoint'ы как ложная находка
+
+### Ручной сценарий
+
+1. Просканировать сайт на Next.js, где в inventory (`inventory.json` → `urls`) есть `/_next/image?url=...&w=640` со статусом 200 (и обычно `/_next/static/...`, `/_next/data/...`).
+2. Запустить `node web_scanner.js example.com` (или `./run.sh example.com`).
+3. Открыть `checks.json` / `report.html` и посмотреть находки проверки `upload.surface`.
+
+### Наблюдаемый признак
+
+Для `/_next/image` создавалась info-находка `checks.upload.endpoint.<hash>` с заголовком «Upload-endpoint в inventory: /_next/image» и рекомендацией проверять загрузку файлов. На реальных целях (`msc-invest.ru`, `hrreshenie.ru`) это регулярно давало ложное срабатывание: image optimizer Next.js не принимает файлы на загрузку, он проксирует и оптимизирует картинки по параметру `url`.
+
+### Почему это баг
+
+`UPLOAD_PATH` в `lib/checks/upload.js` матчил любой сегмент пути из списка, включая `image`/`images`. Путь `/_next/image` содержит сегмент `image`, а у crawl-записей `methods: []`, поэтому фильтр методов (нужен `POST/PUT/PATCH`) не отбрасывал кандидата. В итоге пассивная эвристика выдавала framework-внутренний путь за upload-endpoint и подсказывала защиту, которая к нему не относится.
+
+### Что делает сканер
+
+- Пути `/_next/*` (`/_next/image`, `/_next/static`, `/_next/data` и любые вложенные, включая `/_next/static/image/...`) исключаются из upload-поверхности до проверки `UPLOAD_PATH`; обычные upload-endpoint'ы (`/upload`, `/api/avatar` и т.п.) и формы сохраняются.
+- Если в `inventory.urls` есть `/_next/image` со статусом 2xx (по задаче — 200), добавляется ровно одна info-находка `next.image-optimizer` с заголовком про image optimizer Next.js. В evidence и request попадает только pathname и статус из inventory — query-параметры (в том числе внешний URL в `url=`) и внешние ссылки не сохраняются.
+- В рекомендации прямо сказано: это не upload-endpoint, SSRF не подтверждён, нужно вручную проверить `images.remotePatterns`/`images.domains` в `next.config.js`; при пустом или отсутствующем конфиге внешние URL отклоняются, а широкий allowlist/wildcard может допустить SSRF.
+- Тесты в `tests/checks-upload-race.test.js`: положительный (inventory с `/_next/image` 200 и `/upload` → есть `next.image-optimizer`, нет `checks.upload.endpoint` для `/_next/image`, обычный upload на месте), отрицательный (`/_next/static/image/...` и `/_next/data/image/...` не дают upload-endpoint), граничные (404 и `status: null` → info нет; внешний URL в query не утекает в evidence/request; пустой inventory и `inventory: null`).
+
+### Чего не делает
+
+- Не отправляет запросов, не меняет `upload.probe` и safe mode; проверка остаётся полностью пассивной.
+- Не подтверждает SSRF автоматически и не проверяет `next.config.js` — это info-подсказка для ручной проверки.
+- Не расширяет источник данных FFUF: если `/_next/image` найден только FFUF и не попал в `inventory.urls` (crawl/JS/API), info-находки не будет; расширение источников inventory — отдельная задача, требует согласования.
+- Не меняет id существующих находок и формат inventory.
+
+### Что осталось непонятным / на заметку
+
+- У `next.image-optimizer` фиксированный id (не hash `stableId`), поэтому при сравнении прогонов/diff это одна стабильная логическая находка, а не набор по каждому URL с разными query.
+
 ## 2026-12-16 — находка High без CVSS показывала «CVSS 0.0 (None)»
 
 ### Ручной сценарий

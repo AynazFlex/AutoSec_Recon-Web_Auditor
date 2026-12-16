@@ -247,6 +247,131 @@ test("upload.probe соблюдает maxForms и обрабатывает от�
     );
 });
 
+test("upload.surface не считает /_next/image upload-endpoint и даёт info об image optimizer", async () => {
+    const inventory = {
+        forms: [],
+        urls: [
+            {
+                url: "https://checks.test/_next/image?url=https%3A%2F%2Fevil.example%2Fsecret.png&w=640",
+                source: "crawl",
+                status: 200,
+                methods: [],
+                parameters: [],
+            },
+            {
+                url: "https://checks.test/upload",
+                source: "crawl",
+                status: 200,
+                methods: ["POST"],
+                parameters: [],
+            },
+        ],
+    };
+
+    const { checkResult, client } = await runOne(UPLOAD_SURFACE_CHECK, {
+        inventory,
+    });
+
+    assert.equal(checkResult.status, "completed");
+    assert.equal(client.requests.length, 0);
+
+    const ids = checkResult.findings.map((finding) => finding.id);
+    assert.ok(ids.includes("next.image-optimizer"));
+
+    const nextInfo = checkResult.findings.find(
+        (finding) => finding.id === "next.image-optimizer"
+    );
+    assert.equal(nextInfo.severity, "info");
+    assert.ok(/image optimizer Next\.js/i.test(nextInfo.title));
+    assert.ok(nextInfo.evidence.includes("/_next/image"));
+    assert.ok(nextInfo.evidence.includes("200"));
+    assert.ok(!nextInfo.evidence.includes("evil.example"));
+    assert.ok(!nextInfo.evidence.includes("?"));
+    assert.ok(!nextInfo.request.includes("evil.example"));
+    assert.ok(/SSRF не подтверждён/i.test(nextInfo.remediation));
+    assert.ok(/пуст/i.test(nextInfo.remediation));
+
+    const endpointFindings = checkResult.findings.filter((finding) =>
+        finding.id.startsWith("checks.upload.endpoint.")
+    );
+    assert.equal(endpointFindings.length, 1);
+    assert.ok(endpointFindings[0].evidence.includes("/upload"));
+    assert.ok(
+        !endpointFindings.some((finding) => finding.evidence.includes("/_next/"))
+    );
+    assert.ok(
+        ids.filter((id) => id.startsWith("checks.upload.")).every((id) =>
+            !id.includes("_next")
+        )
+    );
+});
+
+test("upload.surface игнорирует /_next/static и /_next/data с сегментом image", async () => {
+    const inventory = {
+        forms: [],
+        urls: [
+            {
+                url: "https://checks.test/_next/static/image/logo.png",
+                source: "crawl",
+                status: 200,
+                methods: [],
+                parameters: [],
+            },
+            {
+                url: "https://checks.test/_next/data/image/list.json",
+                source: "js",
+                status: 200,
+                methods: ["GET"],
+                parameters: [],
+            },
+        ],
+    };
+
+    const { checkResult, client } = await runOne(UPLOAD_SURFACE_CHECK, {
+        inventory,
+    });
+
+    assert.equal(checkResult.findings.length, 0);
+    assert.equal(client.requests.length, 0);
+    assert.ok(
+        checkResult.notes.some((note) => note.includes("upload-endpoint'ов не найдено"))
+    );
+});
+
+test("upload.surface без 2xx /_next/image не даёт info и не утекает query", async () => {
+    const notFound = await runOne(UPLOAD_SURFACE_CHECK, {
+        inventory: {
+            forms: [],
+            urls: [
+                {
+                    url: "https://checks.test/_next/image?url=https%3A%2F%2Fevil.example%2Fa.png",
+                    source: "crawl",
+                    status: 404,
+                    methods: [],
+                    parameters: [],
+                },
+                {
+                    url: "https://checks.test/_next/image?url=https%3A%2F%2Fevil.example%2Fb.png",
+                    source: "js",
+                    status: null,
+                    methods: [],
+                    parameters: [],
+                },
+            ],
+        },
+    });
+    assert.equal(notFound.checkResult.findings.length, 0);
+    assert.equal(notFound.client.requests.length, 0);
+
+    const empty = await runOne(UPLOAD_SURFACE_CHECK, {
+        inventory: { forms: [], urls: [] },
+    });
+    assert.equal(empty.checkResult.findings.length, 0);
+
+    const noInventory = await runOne(UPLOAD_SURFACE_CHECK, { inventory: null });
+    assert.equal(noInventory.checkResult.findings.length, 0);
+});
+
 test("race.surface находит только state-changing race-prone endpoint'ы", async () => {
     const inventory = {
         forms: [
