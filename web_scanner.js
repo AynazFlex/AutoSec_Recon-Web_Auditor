@@ -16,7 +16,11 @@ import {
     checkTlsHost,
     buildTlsFindings,
 } from "./lib/tls.js";
-import { buildHeaderFindings, buildFuzzFindings } from "./lib/findings.js";
+import {
+    buildHeaderFindings,
+    buildFuzzFindings,
+    mergeHeaderCheckFindings,
+} from "./lib/findings.js";
 import {
     buildAuthHeaders,
     buildFfufAuthArgs,
@@ -1128,15 +1132,20 @@ async function runSecurityChecks(baseUrl, inventory) {
 
         scanSummary.checks = result;
 
+        for (const checkResult of result.results) {
+            for (const finding of checkResult.findings) add(finding);
+        }
+
+        // T2: одна находка на проблему заголовка — старая header.* удаляется,
+        // её evidence (хосты) объединяется в каноническую checks.* находку
+        // до записи checks.json и до сравнения с предыдущим прогоном.
+        mergeHeaderCheckFindings(scanSummary, result);
+
         fs.writeFileSync(
             path.join(RUN_DIR, "checks.json"),
             JSON.stringify(result, null, 2),
             "utf-8"
         );
-
-        for (const checkResult of result.results) {
-            for (const finding of checkResult.findings) add(finding);
-        }
 
         const { stats } = result;
         console.log(

@@ -481,6 +481,52 @@ test("renderReport v2 не показывает CVSS-бейдж в главны�
     assert.ok(!html.includes("CVSS 0.0"));
 });
 
+test("renderReport v2 честно считает счётчики после объединения headers и checks", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [
+            {
+                id: "checks.csp.missing",
+                title: "Отсутствует Content-Security-Policy",
+                severity: "medium",
+                category: "checks",
+                confidence: "high",
+                evidence:
+                    "Ответ https://example.com не содержит Content-Security-Policy; Нет на 2 из 2 хостов: example.com, www.example.com",
+                remediation: "Внедрите Content-Security-Policy.",
+            },
+            {
+                id: "checks.hsts.missing",
+                title: "Отсутствует Strict-Transport-Security",
+                severity: "medium",
+                category: "checks",
+                confidence: "high",
+                evidence:
+                    "HTTPS-ответ https://example.com не содержит HSTS; Нет на 2 из 2 хостов: example.com, www.example.com",
+                remediation: "Добавьте HSTS.",
+            },
+            {
+                id: "checks.clickjacking.missing",
+                title: "Страница не защищена от clickjacking",
+                severity: "medium",
+                category: "checks",
+                confidence: "high",
+                evidence:
+                    "Ответ https://example.com не содержит X-Frame-Options и CSP frame-ancestors; Нет на 2 из 2 хостов: example.com, www.example.com",
+                remediation: "Добавьте X-Frame-Options.",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("Находок всего: 3"));
+    assert.ok(html.includes("<strong>3</strong><span>medium</span>"));
+    assert.ok(html.includes("<strong>0</strong><span>critical</span>"));
+    assert.ok(html.includes("<strong>0</strong><span>high</span>"));
+    assert.equal((html.match(/class="finding /g) || []).length, 3);
+    assert.ok(!html.includes("header.content-security-policy"));
+    assert.ok(html.includes("example.com, www.example.com"));
+});
+
 test("renderReport v2 показывает retest-статусы новой, открытой и исправленной находки", () => {
     const finding = {
         id: "headers.csp",

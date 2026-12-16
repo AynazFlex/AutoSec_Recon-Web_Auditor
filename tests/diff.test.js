@@ -30,6 +30,76 @@ test("compareFindings различает новые, исчезнувшие и �
     assert.deepEqual(result.counts, { added: 1, fixed: 1, persisting: 1 });
 });
 
+test("findingKey считает старые header.* и новые checks.* одной находкой", () => {
+    assert.equal(
+        findingKey({ id: "header.strict-transport-security" }),
+        findingKey({ id: "checks.hsts.missing" })
+    );
+    assert.equal(
+        findingKey({ id: "header.content-security-policy" }),
+        findingKey({ id: "checks.csp.missing" })
+    );
+    assert.equal(
+        findingKey({ id: "header.x-frame-options" }),
+        findingKey({ id: "checks.clickjacking.missing" })
+    );
+    assert.equal(findingKey({ id: "header.x-content-type-options" }), "header.x-content-type-options");
+
+    const diff = compareFindings(
+        [{ id: "header.x-frame-options", title: "XFO", severity: "medium" }],
+        [
+            {
+                id: "checks.clickjacking.missing",
+                title: "Clickjacking",
+                severity: "medium",
+            },
+        ]
+    );
+    assert.equal(diff.counts.persisting, 1);
+    assert.equal(diff.counts.added, 0);
+    assert.equal(diff.counts.fixed, 0);
+
+    const baseline = buildBaseline([
+        {
+            id: "header.strict-transport-security",
+            title: "HSTS",
+            severity: "medium",
+        },
+    ]);
+    const compared = compareWithBaseline(
+        [
+            {
+                id: "checks.hsts.missing",
+                title: "HSTS",
+                severity: "medium",
+            },
+        ],
+        baseline
+    );
+    assert.equal(compared.counts.open, 1);
+    assert.equal(compared.counts.new, 0);
+    assert.equal(compared.counts.fixed, 0);
+});
+
+test("старые находки без новых полей не ломают diff и baseline", () => {
+    const legacyBaseline = [
+        { id: "header.x-frame-options", severity: "medium" },
+    ];
+    const compared = compareWithBaseline(
+        [{ id: "checks.clickjacking.missing", severity: "medium" }],
+        legacyBaseline
+    );
+    assert.equal(compared.counts.open, 1);
+    assert.equal(compared.counts.new, 0);
+    assert.equal(compared.counts.fixed, 0);
+
+    const diff = compareFindings(
+        legacyBaseline,
+        [{ id: "checks.clickjacking.missing", severity: "medium" }]
+    );
+    assert.equal(diff.counts.persisting, 1);
+});
+
 test("compareFindings поддерживает находки без id и дубликаты", () => {
     const first = { category: "headers", title: "CSP", evidence: "a" };
     const second = { category: "headers", title: "CSP", evidence: "b" };

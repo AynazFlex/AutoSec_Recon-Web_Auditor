@@ -749,6 +749,42 @@ test(
                     `ожидалась находка ${id}`
                 );
             }
+
+            // T2: дубли header.* и checks.* сведены в одну находку на проблему.
+            assert.ok(
+                !summary.findings.some(
+                    (finding) =>
+                        finding.id === "header.content-security-policy" ||
+                        finding.id === "header.x-frame-options"
+                ),
+                "дубли header.* должны быть объединены с checks.*"
+            );
+            assert.ok(
+                summary.findings.some(
+                    (finding) =>
+                        finding.id === "header.strict-transport-security"
+                ),
+                "на HTTP HSTS-проверка не даёт находку — старая header.* остаётся"
+            );
+            const mergedCsp = summary.findings.find(
+                (finding) => finding.id === "checks.csp.missing"
+            );
+            assert.ok(
+                mergedCsp.evidence.includes("Нет на 1 из") &&
+                    mergedCsp.evidence.includes("хостов"),
+                "evidence checks.csp.missing должно содержать хосты из header.*"
+            );
+            const cspCheckResult = checksFile.results.find(
+                (result) => result.id === "headers.csp"
+            );
+            assert.ok(
+                cspCheckResult.findings.some(
+                    (finding) =>
+                        finding.id === "checks.csp.missing" &&
+                        finding.evidence.includes("хостов")
+                ),
+                "checks.json должен быть согласован с объединённой находкой"
+            );
             assert.ok(
                 checkFindingIds.some((id) =>
                     id.startsWith("checks.cookies.")

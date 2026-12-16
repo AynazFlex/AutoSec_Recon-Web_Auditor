@@ -1,5 +1,44 @@
 # Учебные заметки
 
+## 2026-12-16 — дубли HSTS/CSP/XFO: две находки на одну проблему и противоречивый retest
+
+### Ручной сценарий
+
+1. Просканировать HTTPS-цель без HSTS, CSP и X-Frame-Options (или с ними, но без валидной защиты): `node web_scanner.js example.com`.
+2. Открыть `summary.json`/`report.html` и посмотреть секцию находок и статусы ретеста.
+
+### Наблюдаемый признак
+
+На одну проблему приходились две находки: из старого этапа `headers` (`header.strict-transport-security`, `header.content-security-policy`, `header.x-frame-options`) и из пассивных проверок C2.2 (`checks.hsts.missing`, `checks.csp.missing`, `checks.clickjacking.missing`). В отчёте и счётчиках executive summary проблема учитывалась дважды, а при переходе между версиями (или при сравнении с baseline, где был только `header.*`) возникали противоречивые статусы ретеста: якобы одновременно новая и исправленная находка.
+
+### Почему это баг
+
+`buildHeaderFindings` и `runSecurityChecks` независимо проверяли одни и те же заголовки. У них разные id и разный объём evidence: старый этап собирал заголовки по apex и живым поддоменам («Нет на N из M хостов: …»), новые проверки — по базовому URL. Без сведения отчёт показывал дубли, счётчики severity завышались, а diff/baseline не понимали, что `header.*` и `checks.*` — одна и та же находка.
+
+### Что делает сканер
+
+- Канонические id — `checks.hsts.missing`, `checks.csp.missing`, `checks.clickjacking.missing`. После `runSecurityChecks` и добавления находок проверок в `summary.findings` вызывается `mergeHeaderCheckFindings` (`lib/findings.js`):
+  - старая `header.*` находка удаляется из `summary.findings`;
+  - её evidence (включая список хостов из `header.*`) дописывается к evidence соответствующей `checks.*` находки (без дублей, поля/теги/references объединяются, redaction сохраняется);
+  - та же объединённая находка записывается в результат проверки, поэтому `checks.json` и `summary.checks` согласованы;
+  - сведение выполняется до записи `checks.json` и до `compareWithPreviousRun()`/baseline, а `summary.checks.stats.findings` остаётся согласованным с результатами.
+- Если соответствующая проверка не запускалась (`--check`), отключена (`checks.enabled=false`) или не дала каноническую находку (например, HSTS на HTTP), старая `header.*` находка остаётся без изменений.
+- В `lib/diff.js` добавлены `FINDING_ID_ALIASES`/`canonicalFindingId`: `findingKey` считает `header.strict-transport-security` ↔ `checks.hsts.missing`, `header.content-security-policy` ↔ `checks.csp.missing`, `header.x-frame-options` ↔ `checks.clickjacking.missing` одной логической находкой. ID в выводе не переименовываются.
+- В `lib/export/baseline.js` ключ baseline (`<id>|<severity>`) канонизируется при `filterKnownFindings`; `compareWithBaseline`/`compareBaseline` уже используют `findingKey`. Поэтому старые baseline-файлы с `header.*` (в том числе с явным строковым `key`) дают `open`, а не `new`/`fixed`, а старые записи без новых полей (`title`, `category`, `key`) нормализуются без ошибок.
+- Тесты: `tests/findings.test.js` (merge + сохранение хостов + passthrough без канонической находки), `tests/checks-passive.test.js` (конвейер `headers.*` + `checks.*` даёт по одной находке; без `headers.hsts` старая остаётся), `tests/report.test.js` (честные счётчики и 3 карточки после сведения), `tests/diff.test.js` (алиасы в `findingKey`/`compareFindings`/baseline, старые находки без полей), `tests/export.test.js` (старый baseline с `header.*` → `open`/known, `writeExports` не блокирует), `tests/smoke.test.js` (полный прогон: `checks.csp.missing` с хостами, `checks.json` согласован, HTTP-HSTS остаётся старой находкой).
+
+### Чего не делает
+
+- Не переименовывает id существующих находок в `findings.json`, SARIF, отчёте и baseline: канонические `checks.*` остаются `checks.*`, оставшиеся `header.*` — `header.*`.
+- Не меняет `lib/checks/headers.js` и `lib/findings.js`-генератор `buildHeaderFindings`: старые находки по-прежнему создаются, если проверки не дали каноническую.
+- Не подставляет «базовые» CVSS/severity и не меняет активность проверок; сетевых запросов не добавляет.
+- Не переименовывает ключи в уже сохранённых старой версией baseline-файлах на диске — канонизация выполняется при чтении/сравнении.
+
+### Что осталось непонятным / на заметку
+
+- Если CSP есть только в `Content-Security-Policy-Report-Only`, проверка даёт `checks.csp.report-only`, а старая `header.content-security-policy` (заголовка CSP нет) остаётся — это осознанное поведение «проверка не дала каноническую находку → старую не трогаем»; при необходимости можно расширить алиас отдельной задачей.
+- `checks.hsts.missing` создаётся только для HTTPS; на HTTP-цели HSTS-находка остаётся старой `header.strict-transport-security` (host-информация по поддоменам сохраняется).
+
 ## 2026-12-16 — robots.txt Disallow не был виден в отчёте
 
 ### Ручной сценарий

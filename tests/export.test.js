@@ -8,6 +8,7 @@ import { buildJsonReport, sortFindings } from "../lib/export/json.js";
 import { buildSarifReport } from "../lib/export/sarif.js";
 import {
     buildBaseline,
+    compareBaseline,
     filterKnownFindings,
     hasBlockingFindings,
     readBaselineFile,
@@ -159,6 +160,125 @@ test("hasBlockingFindings реагирует только на critical/high", (
     assert.equal(hasBlockingFindings([{ severity: "high" }]), true);
     assert.equal(hasBlockingFindings([{ severity: "medium" }]), false);
     assert.equal(hasBlockingFindings([{ severity: "info" }]), false);
+});
+
+test("старый baseline с header.* даёт open, а не new/fixed после перехода на checks.*", () => {
+    const legacyBaseline = {
+        version: 1,
+        generatedAt: "2026-01-01T00:00:00.000Z",
+        domain: "example.com",
+        findings: [
+            {
+                key: "header.x-frame-options|medium",
+                id: "header.x-frame-options",
+                title: "Отсутствует заголовок x-frame-options",
+                severity: "medium",
+                category: "headers",
+                count: 1,
+            },
+        ],
+    };
+    const currentFinding = {
+        id: "checks.clickjacking.missing",
+        title: "Страница не защищена от clickjacking",
+        severity: "medium",
+        category: "checks",
+        evidence:
+            "Ответ https://example.com не содержит X-Frame-Options и CSP frame-ancestors; Нет на 1 из 1 хостов: example.com",
+    };
+
+    const filtered = filterKnownFindings([currentFinding], legacyBaseline);
+    assert.equal(filtered.counts.known, 1);
+    assert.equal(filtered.counts.new, 0);
+
+    const filteredOld = filterKnownFindings(
+        [
+            {
+                id: "header.x-frame-options",
+                title: "Отсутствует заголовок x-frame-options",
+                severity: "medium",
+                category: "headers",
+            },
+        ],
+        legacyBaseline
+    );
+    assert.equal(filteredOld.counts.known, 1);
+    assert.equal(filteredOld.counts.new, 0);
+
+    const compared = compareBaseline([currentFinding], legacyBaseline);
+    assert.equal(compared.counts.open, 1);
+    assert.equal(compared.counts.new, 0);
+    assert.equal(compared.counts.fixed, 0);
+
+    const legacyNoKey = {
+        ...legacyBaseline,
+        findings: [{ id: "header.x-frame-options", severity: "medium" }],
+    };
+    assert.equal(
+        filterKnownFindings([currentFinding], legacyNoKey).counts.known,
+        1
+    );
+    const comparedNoKey = compareBaseline([currentFinding], legacyNoKey);
+    assert.equal(comparedNoKey.counts.open, 1);
+    assert.equal(comparedNoKey.counts.new, 0);
+    assert.equal(comparedNoKey.counts.fixed, 0);
+});
+
+test("writeExports со старым baseline header.* не блокирует и считает находку open", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-export-"));
+    const baselinePath = path.join(dir, "baseline.json");
+
+    try {
+        fs.writeFileSync(
+            baselinePath,
+            JSON.stringify({
+                version: 1,
+                generatedAt: GENERATED_AT,
+                domain: "example.com",
+                findings: [
+                    {
+                        key: "header.x-frame-options|medium",
+                        id: "header.x-frame-options",
+                        title: "Отсутствует заголовок x-frame-options",
+                        severity: "medium",
+                        category: "headers",
+                        count: 1,
+                    },
+                ],
+            }),
+            "utf-8"
+        );
+
+        const result = writeExports({
+            summary: {
+                domain: "example.com",
+                findings: [
+                    {
+                        id: "checks.clickjacking.missing",
+                        title: "Страница не защищена от clickjacking",
+                        severity: "medium",
+                        category: "checks",
+                        evidence:
+                            "Ответ https://example.com не содержит X-Frame-Options и CSP frame-ancestors",
+                    },
+                ],
+            },
+            runDir: dir,
+            formats: ["json", "sarif"],
+            baselinePath,
+            generatedAt: GENERATED_AT,
+        });
+
+        assert.equal(result.blocking, false);
+        assert.equal(result.retest.counts.open, 1);
+        assert.equal(result.retest.counts.new, 0);
+        assert.equal(result.retest.counts.fixed, 0);
+        assert.equal(result.baseline.known, 1);
+        assert.equal(result.baseline.new, 0);
+        assert.deepEqual(result.findings, []);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test("writeExports создаёт baseline, а затем блокирует только новые critical/high", () => {

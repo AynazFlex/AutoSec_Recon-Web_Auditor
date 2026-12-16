@@ -14,6 +14,10 @@ import { CORS_CHECK, CORS_ORIGIN } from "../lib/checks/cors.js";
 import { COOKIE_FLAGS_CHECK } from "../lib/checks/cookies.js";
 import { OPEN_REDIRECT_CHECK } from "../lib/checks/redirects.js";
 import { CSRF_CHECK } from "../lib/checks/csrf.js";
+import {
+    buildHeaderFindings,
+    mergeHeaderCheckFindings,
+} from "../lib/findings.js";
 
 const BASE = "https://checks.test";
 
@@ -377,6 +381,107 @@ test("CSRF: POST-формы без токена, логин пропускает
     assert.equal(sensitive.severity, "medium");
     assert.equal(search.severity, "low");
     assert.ok(checkResult.findings.every((finding) => !finding.evidence.includes("/login")));
+});
+
+test("headers.* и checks.* после сведения дают одну находку на заголовок", async () => {
+    const client = fakeClient(() => response());
+    const checks = await runChecks({
+        registry: createCheckRegistry([
+            CSP_CHECK,
+            HSTS_CHECK,
+            CLICKJACKING_CHECK,
+        ]),
+        httpClient: client,
+        baseUrl: BASE,
+        active: false,
+        maxRequestsPerCheck: 20,
+        rate: 0,
+    });
+    const summary = {
+        findings: buildHeaderFindings([
+            {
+                host: "checks.test",
+                header: "strict-transport-security",
+                present: false,
+            },
+            {
+                host: "checks.test",
+                header: "content-security-policy",
+                present: false,
+            },
+            {
+                host: "checks.test",
+                header: "x-frame-options",
+                present: false,
+            },
+        ]),
+    };
+
+    const merged = mergeHeaderCheckFindings(summary, checks);
+
+    assert.equal(merged.length, 3);
+    assert.deepEqual(
+        summary.findings.map((finding) => finding.id).sort(),
+        [
+            "checks.clickjacking.missing",
+            "checks.csp.missing",
+            "checks.hsts.missing",
+        ]
+    );
+    const cspResult = checks.results.find(
+        (result) => result.id === "headers.csp"
+    );
+    const cspFinding = cspResult.findings.find(
+        (finding) => finding.id === "checks.csp.missing"
+    );
+    assert.ok(cspFinding.evidence.includes("Нет на 1 из 1 хостов: checks.test"));
+    assert.equal(
+        checks.stats.findings,
+        checks.results.reduce(
+            (total, result) => total + result.findings.length,
+            0
+        )
+    );
+});
+
+test("если headers.hsts не запускалась, старая header.* находка остаётся", async () => {
+    const checks = await runChecks({
+        registry: createCheckRegistry([CSP_CHECK, CLICKJACKING_CHECK]),
+        httpClient: fakeClient(() => response()),
+        baseUrl: BASE,
+        active: false,
+        maxRequestsPerCheck: 20,
+        rate: 0,
+    });
+    const summary = {
+        findings: buildHeaderFindings([
+            {
+                host: "checks.test",
+                header: "strict-transport-security",
+                present: false,
+            },
+            {
+                host: "checks.test",
+                header: "content-security-policy",
+                present: false,
+            },
+            {
+                host: "checks.test",
+                header: "x-frame-options",
+                present: false,
+            },
+        ]),
+    };
+
+    const merged = mergeHeaderCheckFindings(summary, checks);
+
+    assert.equal(merged.length, 2);
+    const ids = summary.findings.map((finding) => finding.id);
+    assert.ok(ids.includes("header.strict-transport-security"));
+    assert.ok(ids.includes("checks.csp.missing"));
+    assert.ok(ids.includes("checks.clickjacking.missing"));
+    assert.ok(!ids.includes("header.content-security-policy"));
+    assert.ok(!ids.includes("header.x-frame-options"));
 });
 
 test("реестр по умолчанию регистрирует все пассивные проверки C2.2", async () => {
