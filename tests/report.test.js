@@ -339,6 +339,69 @@ test("renderReport v2 показывает бизнес-влияние, CVSS и 
     assert.ok(html.includes("Обновите сертификат."));
 });
 
+function findingWithCvss(cvss) {
+    const finding = {
+        id: "headers.csp",
+        title: "Нет CSP",
+        severity: "high",
+        category: "headers",
+        evidence: "CSP отсутствует",
+    };
+    if (cvss !== undefined) finding.cvss = cvss;
+    return finding;
+}
+
+test("renderReport v2 показывает CVSS-бейдж для явной оценки 7.5", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [findingWithCvss(7.5)],
+    });
+
+    assert.ok(html.includes("CVSS 7.5 (High)"));
+});
+
+test("renderReport v2 показывает CVSS 0.0 (None) для явного нуля", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [findingWithCvss(0)],
+    });
+
+    assert.ok(html.includes("CVSS 0.0 (None)"));
+});
+
+test("renderReport v2 не показывает CVSS-бейдж для null и пустых значений", () => {
+    for (const cvss of [null, undefined, "", "   "]) {
+        const html = renderReport({
+            domain: "example.com",
+            findings: [findingWithCvss(cvss)],
+        });
+
+        assert.ok(
+            !html.includes("CVSS"),
+            `не должно быть CVSS-бейджа для cvss=${JSON.stringify(cvss)}`
+        );
+    }
+
+    const withoutField = renderReport({
+        domain: "example.com",
+        findings: [findingWithCvss(undefined)],
+    });
+    assert.ok(!withoutField.includes("CVSS"));
+});
+
+test("renderReport v2 не показывает CVSS-бейдж в главных рисках без оценки", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [
+            findingWithCvss(null),
+            { ...findingWithCvss(9.8), id: "tls.expired", title: "Истёк сертификат" },
+        ],
+    });
+
+    assert.ok(html.includes("CVSS 9.8 (Critical)"));
+    assert.ok(!html.includes("CVSS 0.0"));
+});
+
 test("renderReport v2 показывает retest-статусы новой, открытой и исправленной находки", () => {
     const finding = {
         id: "headers.csp",

@@ -12,7 +12,7 @@
 - Node.js: `>=18.13`
 - Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline), R3.4 (CI-артефакты и уведомления), L4.1 (Docker-лаборатория) и L4.2 (E2E-сценарии) закрыты, финальный аудит выполнен, документация актуализирована, тесты и CI зелёные, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: очередь `PENTEST_ROADMAP.md` закрыта, финальный аудит завершён; открытые пункты бэклога — в «Ближайших задачах» ниже (потенциальные улучшения, не дефекты релиза).
+- Текущий фокус: очередь `PENTEST_ROADMAP.md` закрыта, финальный аудит завершён; активная очередь задач — `AGENT_TASKS.md` (T1b–T7): T3 закрыта, следующая — T4; открытые пункты бэклога — в «Ближайших задачах» ниже (потенциальные улучшения, не дефекты релиза).
 
 ## Что уже сделано
 
@@ -62,7 +62,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой, блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются.
-- Тесты `node:test` (276 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (280 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -147,6 +147,16 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 2. Расширить live E2E-сценарии лаборатории (crAPI/API discovery) — опционально, требует Docker.
 
 ## Журнал сессий
+
+### 2026-12-16 (T3: CVSS без оценки — скрыть бейдж)
+
+- Задача: T3 — CVSS: скрыть бейдж при `cvss == null` или пустом значении.
+- Статус: done.
+- Изменено: `lib/report.js` (`cvssInfo`: до `Number(...)` возвращает `null` для `null`/`undefined` и строки только из пробелов; явный `0` остаётся валидным; вне диапазона/нечисловые — как раньше); `tests/report.test.js` (+4: `cvss: 7.5` → `CVSS 7.5 (High)`, явный `0` → `CVSS 0.0 (None)`, нет бейджа при `null`/`undefined`/`""`/`"   "`/отсутствии поля, нет `CVSS 0.0` в главных рисках смешанного отчёта; до фикса 2 теста красные); `README.md` (бейдж CVSS только при наличии явной оценки); `notes/LEARNING.md`; этот файл.
+- Проверки: `node --test tests/report.test.js` — 23/23; `npm test` — 280/280; `npm run check` — см. ниже.
+- Следующий шаг: T4 — `/_next/*` не upload-endpoint; info про `next.image-optimizer`.
+- Блокеры: нет.
+- Примечание: `lib/finding.js` не менялся (нормализация `null` уже корректна); «базовые» CVSS по категориям `dns`/`headers`/`checks` намеренно не подставляются; Finding v2, JSON/SARIF, diff и baseline не затронуты.
 
 ### 2026-12-15 (изоляция каталогов run_* при standalone web_scanner)
 
