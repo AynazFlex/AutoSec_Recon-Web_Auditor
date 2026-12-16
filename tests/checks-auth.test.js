@@ -7,6 +7,7 @@ import {
 import {
     JWT_CHECK,
     SESSION_CHECK,
+    LOGIN_SURFACE_CHECK,
     createDefaultCredsCheck,
     decodeJwt,
     extractJwtTokens,
@@ -52,6 +53,7 @@ async function runOne(check, options = {}) {
         writeClient,
         baseUrl: BASE,
         inventory: options.inventory ?? null,
+        fuzzResults: options.fuzzResults ?? [],
         profiles: options.profiles ?? [],
         selected: options.selected,
         active: options.active !== false,
@@ -363,4 +365,138 @@ test("default-creds соблюдает maxAttempts и обрабатывает s
             note.includes("POST запрещён safe mode")
         )
     );
+});
+
+test("auth.login-surface находит /login 200 из fuzzResults без запросов и query", async () => {
+    const { checkResult, client } = await runOne(LOGIN_SURFACE_CHECK, {
+        fuzzResults: [
+            {
+                url: `${BASE}/login?token=super-secret-token&next=/app`,
+                status: 200,
+                length: 1200,
+                redirectLocation: "",
+                contentType: "text/html",
+            },
+            {
+                url: `${BASE}/signin`,
+                status: 200,
+            },
+            {
+                url: `${BASE}/login?other=1`,
+                status: 200,
+            },
+        ],
+    });
+
+    assert.equal(checkResult.status, "completed");
+    assert.equal(client.requests.length, 0);
+    assert.equal(checkResult.requests, 0);
+
+    const ids = checkResult.findings.map((finding) => finding.id);
+    assert.equal(ids.length, 2);
+    assert.ok(
+        ids.every((id) => id.startsWith("checks.auth.login-surface.")),
+        "id должен иметь префикс checks.auth.login-surface"
+    );
+
+    const loginFinding = checkResult.findings.find((finding) =>
+        finding.evidence.includes("/login")
+    );
+    assert.equal(loginFinding.severity, "info");
+    assert.ok(loginFinding.evidence.includes("HTTP 200"));
+    assert.ok(loginFinding.evidence.includes("fuzz"));
+    assert.match(loginFinding.remediation, /rate limit/i);
+    assert.match(loginFinding.remediation, /lockout|блокировк/i);
+    assert.match(loginFinding.remediation, /MFA/i);
+    assert.match(loginFinding.remediation, /CAPTCHA/i);
+
+    const serialized = JSON.stringify(checkResult.findings);
+    assert.ok(!serialized.includes("super-secret-token"));
+    assert.ok(!serialized.includes("token="));
+    assert.ok(!serialized.includes("next=/app"));
+});
+
+test("auth.login-surface берёт кандидатов из inventory.urls и дедуплицирует пути", async () => {
+    const inventory = {
+        urls: [
+            { url: `${BASE}/auth/admin?secret=1`, source: "crawl", status: 200 },
+            { url: `${BASE}/login`, source: "js", status: 200 },
+            { url: `${BASE}/login?tab=reset`, source: "crawl", status: 200 },
+        ],
+    };
+    const { checkResult, client } = await runOne(LOGIN_SURFACE_CHECK, {
+        inventory,
+        fuzzResults: [{ url: `${BASE}/login`, status: 200 }],
+    });
+
+    assert.equal(client.requests.length, 0);
+    const ids = checkResult.findings.map((finding) => finding.id);
+    assert.equal(ids.length, 2);
+    assert.equal(new Set(ids).size, 2);
+    const serialized = JSON.stringify(checkResult.findings);
+    assert.ok(serialized.includes("/auth/admin"));
+    assert.ok(serialized.includes("/login"));
+    assert.ok(!serialized.includes("secret=1"));
+    assert.ok(!serialized.includes("tab=reset"));
+});
+
+test("auth.login-surface игнорирует 404, обычные пути и статику", async () => {
+    const { checkResult, client } = await runOne(LOGIN_SURFACE_CHECK, {
+        fuzzResults: [
+            { url: `${BASE}/login`, status: 404 },
+            { url: `${BASE}/products`, status: 200 },
+            { url: `${BASE}/author`, status: 200 },
+            { url: `${BASE}/administrator`, status: 200 },
+            { url: `${BASE}/login.js`, status: 200 },
+            { url: `${BASE}/static/auth/logo.png`, status: 200 },
+        ],
+        inventory: {
+            urls: [
+                { url: `${BASE}/login`, source: "crawl", status: 403 },
+                { url: `${BASE}/products`, source: "crawl", status: 200 },
+            ],
+        },
+    });
+
+    assert.equal(client.requests.length, 0);
+    assert.equal(checkResult.findings.length, 0);
+});
+
+test("auth.login-surface на пустых источниках не падает и не делает запросов", async () => {
+    const { checkResult, client } = await runOne(LOGIN_SURFACE_CHECK, {
+        inventory: null,
+        fuzzResults: [],
+    });
+
+    assert.equal(checkResult.status, "completed");
+    assert.equal(checkResult.findings.length, 0);
+    assert.equal(checkResult.requests, 0);
+    assert.equal(client.requests.length, 0);
+});
+
+test("auth.login-surface обрабатывает FFUF-подобный результат и status 2xx", async () => {
+    const ffufResults = [
+        {
+            url: `${BASE}/admin/login?next=%2Fdashboard`,
+            status: 200,
+            length: 500,
+            redirectLocation: "",
+            contentType: "text/html",
+        },
+        {
+            url: `${BASE}/admin/login`,
+            status: 204,
+            length: 0,
+        },
+    ];
+    const { checkResult, client } = await runOne(LOGIN_SURFACE_CHECK, {
+        fuzzResults: ffufResults,
+    });
+
+    assert.equal(client.requests.length, 0);
+    assert.equal(checkResult.findings.length, 1);
+    const finding = checkResult.findings[0];
+    assert.ok(finding.evidence.includes("/admin/login"));
+    assert.ok(finding.evidence.includes("HTTP 200"));
+    assert.ok(!JSON.stringify(finding).includes("next="));
 });

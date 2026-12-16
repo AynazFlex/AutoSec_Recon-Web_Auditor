@@ -1,5 +1,41 @@
 # Учебные заметки
 
+## 2026-12-16 — login-формы, найденные FFUF, не попадали в проверки
+
+### Ручной сценарий
+
+1. Запустить `node web_scanner.js example.com` на цели, где FFUF нашёл `/login` или `/admin/login` со статусом 200 (например, по словарю `wordlists/common.txt`).
+2. Открыть `summary.json`, `checks.json` и `report.html`, поискать находки про login-интерфейсы и сравнить с `summary.fuzzResults`.
+
+### Наблюдаемый признак
+
+В `summary.fuzzResults` путь `/login` со статусом 200 есть, но проверки аутентификации о нём молчат: `auth.session` строит чек-лист только по формам из `inventory.forms`, а результатов FFUF в `runChecks` вообще не передавали. В итоге страница входа, известная сканеру, не получала даже info-подсказки проверить rate limit, lockout, MFA и CAPTCHA.
+
+### Почему это баг
+
+`runChecks` и `createContext` не знали о `fuzzResults`: `web_scanner.js` сохранял их только в `summary.fuzzResults` для отчёта и `buildFuzzFindings`. Поэтому пассивная проверка не могла увидеть путь, найденный FFUF, если он не попал в `inventory.urls` (например, краулер не дошёл или `crawl` отключён).
+
+### Что делает сканер
+
+- `runChecks` получил опциональный параметр `fuzzResults = []`; `createContext` кладёт его в `context.fuzzResults` (не-массив нормализуется в `[]`). `web_scanner.js` передаёт `fuzzResults: scanSummary.fuzzResults` из этапа FFUF.
+- В `AUTH_CHECKS` добавлена пассивная проверка `auth.login-surface`. Она собирает кандидатов из `context.fuzzResults` и `context.inventory.urls` (у каждого берутся `url` и `status`), парсит URL относительно `baseUrl` и сохраняет только pathname, статус и источник.
+- Условия находки: в pathname есть сегмент `login`, `signin`, `auth` или `admin` строго по границам сегмента (регулярка `(?:^|/)(?:login|signin|auth|admin)(?:/|$)`), статус 2xx (200 по DoD; 2xx выбрано, чтобы не терять 204/206-подобные ответы, при этом 3xx/4xx/5xx игнорируются), путь не начинается с `/_next/`, `/static/`, `/assets/`, `/public/` и не оканчивается статическим расширением (`.js`, `.css`, `.png`, `.svg`, `.json` и т.п.). Пути дедуплицируются по нормализованному pathname (хвостовые `/` отбрасываются), поэтому `/login`, `/login?tab=1` из FFUF и `/login` из inventory дают одну находку.
+- Находка: id `stableId("checks.auth.login-surface", pathname)` (префикс `checks.auth.login-surface.`), severity `info`, `confidence: "low"`, evidence вида `<path> → HTTP <status> (source: fuzz|inventory:...)` — без query, токенов, redirectLocation и внешних URL; request — `GET <path>`, в response указано, что данные из FFUF/inventory и запрос не отправлялся. Remediation просит вручную проверить rate limit, lockout/блокировку, MFA, CAPTCHA и устойчивость к перебору.
+- `context.request` не вызывается: проверка не делает ни одного запроса (`requests === 0`), лимиты и rate limit не расходуются.
+- Тесты в `tests/checks-auth.test.js`: положительный (`/login?token=...` и `/signin` 200 из `fuzzResults` → две находки, секрет не в evidence, запросов 0), источник `inventory.urls` + дедупликация, отрицательные (404, `/products`, `/administrator`, статика `login.js`/`static/auth/logo.png`), граничные (пустые источники и `inventory: null`), FFUF-подобный fixture с дубликатом пути и статусом 2xx.
+
+### Чего не делает
+
+- Не делает активных запросов, не проверяет реальную доступность login-формы, не подбирает пароли и не запускает `auth.default-creds`.
+- Не подтверждает отсутствие rate limit/lockout/MFA/CAPTCHA — это info-находка для ручной проверки, а не уязвимость.
+- Не меняет `auth.jwt`, `auth.session`, `auth.default-creds`, id существующих находок, safe mode, scope guard и redaction.
+- Не расширяет inventory данными FFUF: FFUF-результаты доступны проверкам только через `context.fuzzResults`; попадание их в `inventory.json` не добавлялось.
+
+### Что осталось непонятным / на заметку
+
+- Если один и тот же путь встретился в `fuzzResults` со статусом 404 и в `inventory.urls` со статусом 200 (или наоборот), побеждает первый кандидат по порядку (сначала FFUF, затем inventory): дедупликация идёт по pathname, а не по паре pathname+статус. Для обычного скана источники согласованы, но при смешанных данных это стоит учитывать.
+- Путь вроде `/login.php` не считается статикой (`.php` нет в списке статических расширений) и может дать info-находку; путь `/administrator` не матчится, потому что `admin` не отдельный сегмент.
+
 ## 2026-12-16 — дубли HSTS/CSP/XFO: две находки на одну проблему и противоречивый retest
 
 ### Ручной сценарий

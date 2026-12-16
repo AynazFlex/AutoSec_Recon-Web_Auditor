@@ -1124,6 +1124,7 @@ async function runSecurityChecks(baseUrl, inventory) {
             burst: config.checks.burst,
             timeoutMs: config.checks.timeoutMs,
             inventory,
+            fuzzResults: scanSummary.fuzzResults,
             profiles: AUTH_PROFILES.map((profile) => ({
                 name: profile.name,
                 authenticated: Object.keys(profile.headers).length > 0,

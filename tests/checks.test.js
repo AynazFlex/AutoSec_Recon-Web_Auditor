@@ -355,6 +355,7 @@ test("встроенная проверка security.txt работает чер
     assert.ok(registry.has("access.mass-assignment"));
     assert.ok(registry.has("auth.jwt"));
     assert.ok(registry.has("auth.session"));
+    assert.ok(registry.has("auth.login-surface"));
     assert.ok(registry.has("auth.default-creds"));
     assert.ok(registry.has("upload.surface"));
     assert.ok(registry.has("upload.probe"));

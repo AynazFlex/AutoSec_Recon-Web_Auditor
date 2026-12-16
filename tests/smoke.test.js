@@ -877,6 +877,7 @@ test(
                 "access.mass-assignment",
                 "auth.jwt",
                 "auth.session",
+                "auth.login-surface",
                 "auth.default-creds",
                 "upload.surface",
                 "upload.probe",
