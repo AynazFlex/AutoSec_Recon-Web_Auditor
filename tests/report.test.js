@@ -284,6 +284,85 @@ test("renderReport корректно работает с пустым summary",
     assert.ok(html.includes("example.com"));
 });
 
+test("renderReport показывает Disallow-пути robots.txt с пояснением и без изменения счётчиков", () => {
+    const paths = [
+        "/admin/",
+        "/private",
+        "/backup.zip",
+        "/api/internal",
+        "/secret/",
+    ];
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        crawl: {
+            stats: {
+                pagesFetched: 1,
+                linksFound: 0,
+                formsFound: 0,
+                parametersFound: 0,
+            },
+            robots: { fetched: true, status: 200, disallow: paths },
+        },
+    });
+
+    for (const path of paths) {
+        assert.ok(
+            html.includes(`<li>${path}</li>`),
+            `в отчёте должен быть Disallow-путь ${path}`
+        );
+    }
+    assert.ok(html.includes("Disallow"));
+    assert.ok(/чувствительн/i.test(html));
+    assert.ok(/проверьте.*вручную/i.test(html));
+
+    assert.ok(html.includes("Находок не обнаружено"));
+    assert.ok(html.includes("<strong>0</strong><span>critical</span>"));
+    assert.ok(html.includes("<strong>0</strong><span>high</span>"));
+    assert.ok(html.includes("<strong>0</strong><span>low / info</span>"));
+});
+
+test("renderReport экранирует Disallow-пути robots.txt", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        crawl: {
+            stats: {},
+            robots: {
+                fetched: true,
+                status: 200,
+                disallow: ['/x"><script>alert(1)</script>', "/normal"],
+            },
+        },
+    });
+
+    assert.ok(!html.includes("<script>alert(1)</script>"));
+    assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert.ok(html.includes("<li>/normal</li>"));
+});
+
+test("renderReport без robots или с пустым Disallow не рисует секцию и не падает", () => {
+    const cases = [
+        { crawl: { stats: {}, robots: { fetched: false, disallow: [] } } },
+        { crawl: { stats: {}, robots: { fetched: true, status: 200, disallow: [] } } },
+        { crawl: { stats: {} } },
+        {},
+    ];
+
+    for (const extra of cases) {
+        const html = renderReport({
+            domain: "example.com",
+            findings: [],
+            ...extra,
+        });
+
+        assert.ok(!html.includes("Disallow"));
+        assert.ok(!html.includes("<li></li>"));
+        assert.ok(html.includes("Находок не обнаружено"));
+        assert.ok(html.includes("<strong>0</strong><span>critical</span>"));
+    }
+});
+
 test("renderReport не зависит от внешних ресурсов", () => {
     const html = renderReport(maliciousSummary());
 
