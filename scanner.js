@@ -22,6 +22,7 @@ import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
 import { resolveRunDir } from "./lib/diff.js";
+import { detectTunnelRoute } from "./lib/nmap-guard.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -504,30 +505,65 @@ async function main() {
     if (!dnsxResult.ok) failures.push("dnsx");
 
     if (config.nmap.enabled && isFileNotEmpty(ipsFile)) {
-        const xmlReportPath = `${OUTPUT_PREFIX}_nmap_report.xml`;
-        const nmapResult = await runTool(
-            "nmap",
-            [
-                "-sT",
-                "-sV",
-                "-Pn",
-                "-T4",
-                "--max-rate",
-                String(config.nmap.maxRate),
-                "--host-timeout",
-                config.nmap.hostTimeout,
-                ...(config.nmap.fullPorts ? ["-p", "1-65535"] : []),
-                "-iL",
-                ipsFile,
-                "-oA",
-                `${OUTPUT_PREFIX}_nmap_report`,
-            ],
-            "Nmap Scan",
-            { logStream, timeoutMs: minutesToMs(config.timeoutsMinutes.nmap) }
-        );
-        if (!nmapResult.ok) failures.push("nmap");
-        await generateMetasploitScript(xmlReportPath);
-        evaluateOpenPorts();
+        const targetIps = fs
+            .readFileSync(ipsFile, "utf-8")
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
+
+        let nmapSkip = null;
+        if (config.nmap.requireDirectRoute && targetIps.length > 0) {
+            const route = detectTunnelRoute(targetIps[0]);
+            if (route.error) {
+                console.warn(
+                    `\x1b[33m[!] Не удалось определить маршрут до ${route.ip}: ${route.error}; продолжаю Nmap Scan.\x1b[0m`
+                );
+            }
+            if (route.isTunnel) {
+                nmapSkip = {
+                    skipped: true,
+                    reason: "tunnel-route",
+                    interface: route.interface,
+                    ip: route.ip,
+                };
+            }
+        }
+
+        if (nmapSkip) {
+            scanSummary.nmap = nmapSkip;
+            const message =
+                `Nmap Scan пропущен: трафик к ${nmapSkip.ip} идёт через туннельный интерфейс ` +
+                `${nmapSkip.interface} (VPN/TUN). Результаты port-скана через TUN-прокси ` +
+                `недостоверны. Отключите VPN, настройте split-routing или используйте ` +
+                `--allow-proxied-nmap.`;
+            console.warn(`\x1b[33m[!] ${message}\x1b[0m`);
+            logStream?.write(`[stderr] ${message}\n`);
+        } else {
+            const xmlReportPath = `${OUTPUT_PREFIX}_nmap_report.xml`;
+            const nmapResult = await runTool(
+                "nmap",
+                [
+                    "-sT",
+                    "-sV",
+                    "-Pn",
+                    "-T4",
+                    "--max-rate",
+                    String(config.nmap.maxRate),
+                    "--host-timeout",
+                    config.nmap.hostTimeout,
+                    ...(config.nmap.fullPorts ? ["-p", "1-65535"] : []),
+                    "-iL",
+                    ipsFile,
+                    "-oA",
+                    `${OUTPUT_PREFIX}_nmap_report`,
+                ],
+                "Nmap Scan",
+                { logStream, timeoutMs: minutesToMs(config.timeoutsMinutes.nmap) }
+            );
+            if (!nmapResult.ok) failures.push("nmap");
+            await generateMetasploitScript(xmlReportPath);
+            evaluateOpenPorts();
+        }
     }
 
     logStream?.end();

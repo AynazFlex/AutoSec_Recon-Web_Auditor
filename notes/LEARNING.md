@@ -210,3 +210,30 @@
 
 - Значение `AUTOSEC_RUN_ID` намеренно не является CLI-флагом; если пользователю понадобится вручную объединить этапы, придётся либо использовать `run.sh`, либо явно выставить переменную окружения.
 - При ручном запуске `scanner.js` и `web_scanner.js` отдельно отчёт `web_scanner.js` не содержит recon-данных (`liveHosts`, `openPorts` и т.п.) из каталога `scanner.js` — это ожидаемое следствие изоляции, но может удивить пользователей старого поведения.
+
+## 2026-12-17 — nmap через TUN/VPN давал 0 портов или ложные open
+
+### Ручной сценарий
+
+1. Включить VPN в TUN-режиме (Hiddify с sing-box) на macOS.
+2. Запустить `./run.sh msc-invest.ru` или `nmap -sT -Pn 111.88.118.220`.
+3. Сравнить `scan_*_nmap_report.gnmap` с прогоном без VPN.
+
+### Наблюдаемый признак
+
+В прогоне с включённым TUN-прокси nmap либо завершается по `host-timeout` 300s без единого порта (`<host timedout="true">`), либо показывает все 1000 портов `open`. Латентность nmap при этом 0.0005s вместо реальных ~0.03s; `route get 111.88.118.220` указывает на `utun6`.
+
+### Почему это баг окружения
+
+TUN-прокси перехватывает TCP локально: `connect()` возвращает успех мгновенно, а дальше соединение либо тянется до таймаута (`-sV`), либо прокси отвечает как «open» на любой порт. Сервер и сканер исправны: без VPN nmap честно показывает `80/443 open, 998 filtered`.
+
+### Что делает сканер
+
+- `lib/nmap-guard.js`: `isTunnelInterface`, `parseRouteInterface` (macOS `interface: utun6`, Linux `dev wg0`), `detectTunnelRoute` (команды `route -n get` / `ip route get`, ошибки не блокируют скан).
+- `scanner.js` перед nmap проверяет маршрут до первого IP из `ips.txt` при `config.nmap.requireDirectRoute` (по умолчанию `true`). При туннельном интерфейсе nmap пропускается, в `scan.log`/консоль пишется предупреждение, в `summary.json` — `nmap: { skipped: true, reason: "tunnel-route", interface, ip }`.
+- Обход: `--allow-proxied-nmap` или `nmap.requireDirectRoute: false` в `config.json`.
+- Тесты: `tests/nmap-guard.test.js` (парсинг macOS/Linux, распознавание интерфейсов, ошибки/пустой IP) и `tests/config.test.js` (дефолт и CLI-флаг).
+
+### Чего не делает
+
+- Не отключает VPN и не настраивает split-routing; не проверяет SOCKS/HTTP-прокси (nmap их не использует без proxychains); не блокирует остальные этапы сканирования.

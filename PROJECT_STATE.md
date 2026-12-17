@@ -26,6 +26,7 @@
 - Интеграционный smoke (`tests/smoke.test.js`): локальный HTTP-стенд, полный прогон `web_scanner.js`, проверка summary, auth-заголовков и отчёта.
 - Аутентифицированные сканы: `auth.cookie` / `auth.headers`, флаги `--cookie` и `--header` (lib/auth.js). Заголовки уходят только на target/поддомены, не на внешние JS/CDN; при auth используется strict TLS, lenient — только через `--insecure-auth-tls`. По plain HTTP (включая HTTP-hop редиректа) auth по умолчанию не передаётся, включая ffuf; для локальных стендов нужен явный opt-in `--insecure-auth-http` / `auth.allowInsecureHttp` (или профильный `allowInsecureHttp`), иначе сканер завершается с ошибкой до сетевых запросов.
 - Полный диапазон портов: `nmap.fullPorts` + флаг `--full-ports` (1-65535).
+- Guard против TUN/VPN перед nmap (`lib/nmap-guard.js`): проверка маршрута до цели (`route -n get` на macOS, `ip route get` на Linux); если интерфейс туннельный (`utun*`/`tun*`/`tap*`/`wg*`/`tailscale*` и т.п.), nmap пропускается с предупреждением и записью `summary.nmap = { skipped: true, reason: "tunnel-route", interface, ip }` (TUN-прокси локально завершает TCP → ложные `open`/таймауты). Осознанный запуск через VPN — `--allow-proxied-nmap` / `nmap.requireDirectRoute: false`. Тесты `tests/nmap-guard.test.js` и `tests/config.test.js`.
 - Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
 - Санитизация Metasploit RC.
 - Единая модель находок: `critical/high/medium/low/info` + рекомендации.

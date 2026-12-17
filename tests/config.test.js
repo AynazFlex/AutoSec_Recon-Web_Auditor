@@ -89,6 +89,20 @@ test("CLI задаёт cookie, несколько заголовков и пол
     assert.equal(config.nmap.fullPorts, true);
 });
 
+test("nmap.requireDirectRoute включён по умолчанию и отключается --allow-proxied-nmap", () => {
+    const defaults = loadConfig(missingConfig);
+    assert.equal(defaults.nmap.requireDirectRoute, true);
+
+    const allowed = loadConfig({
+        ...missingConfig,
+        "allow-proxied-nmap": true,
+    });
+    assert.equal(allowed.nmap.requireDirectRoute, false);
+
+    const { values } = parseCli(["--allow-proxied-nmap", "example.com"]);
+    assert.equal(values["allow-proxied-nmap"], true);
+});
+
 test("auth из config.json нормализуется", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-auth-"));
     const configPath = path.join(dir, "config.json");

@@ -13,7 +13,8 @@
     "enabled": true,
     "maxRate": 150,
     "hostTimeout": "300s",
-    "fullPorts": false
+    "fullPorts": false,
+    "requireDirectRoute": true
   },
   "auth": {
     "profile": "",
