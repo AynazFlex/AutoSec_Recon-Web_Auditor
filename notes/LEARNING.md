@@ -1,5 +1,42 @@
 # Учебные заметки
 
+## 2026-12-25 — takeover ложно срабатывал на временных ошибках DNS и не видел CNAME-цепочки
+
+### Ручной сценарий
+
+1. Запустить `node scanner.js example.com` на домене с поддоменом, у которого CNAME ведёт на GitHub Pages/облако через промежуточные CNAME, либо DNS на секунду отвечает `SERVFAIL`/`ETIMEDOUT`.
+2. Открыть `summary.json` (`dnsAudit.cnames`), `findings` и CNAME-секцию `report.html`.
+
+### Наблюдаемый признак
+
+Старый `auditSubdomainTakeover` смотрел только один прямой CNAME и считал подтверждённым takeover любой отказ `resolve4`/`resolve6`: `SERVFAIL`, таймаут или `ECONNREFUSED` тоже давали `takeoverRisk: true` и critical-находку. Цепочки CNAME и циклы не разбирались, список провайдеров был зашит в `scanner.js`.
+
+### Почему это баг
+
+Временная ошибка DNS не означает, что цель провайдера свободна: это ложный critical и шум. А цепочка CNAME (например, `sub → mid → target.github.io`) могла привести к реально висячей цели, которую старый код не видел.
+
+### Что делает сканер
+
+- `lib/takeover.js`:
+  - `CLOUD_FINGERPRINTS` вынесен из `scanner.js`, сохранены прежние провайдеры и добавлены консервативные паттерны Amazon S3 Website, Fastly, Pantheon, Ghost, Readme.io, Statuspage (список требует сопровождения);
+  - `resolveTakeover(subdomain, { resolveCname, resolve4, resolve6, maxDepth = 5 })` идёт по цепочке до 5 шагов, нормализует имена (регистр/точка), находит цикл (`reason: "cycle"`), провайдера определяет по конечному или совпавшему CNAME;
+  - постоянные ошибки разрешения (`NXDOMAIN`, `ENOTFOUND`, `ENODATA`) без A/AAAA → `takeoverRisk: true`, `reason: "unresolved"`; успешные A/AAAA → false, `reason: "resolved"`; временные/прочие ошибки (`SERVFAIL`, `ETIMEOUT`, `ETIMEDOUT`, `ECONNREFUSED`, `EAI_AGAIN` и т.п.) → false, `reason: "unresolved-transient"`;
+  - `buildTakeoverFinding` возвращает finding с прежним id `takeover.<subdomain>` (critical, category `takeover`), evidence содержит цепочку `CNAME a → b → terminal (provider); цель не резолвится`.
+- `scanner.js`: `auditSubdomainTakeover` использует `resolveTakeover` с `dns.resolveCname/resolve4/resolve6`, пишет в `dnsAudit.cnames` прежние поля (`subdomain`, `cname`, `provider`, `takeoverRisk`) + `chain` и `reason`, finding добавляет только для подтверждённого risk.
+- `lib/report.js`: CNAME-таблица показывает `chain` и `reason` с экранированием; старые записи без этих полей рендерятся как раньше.
+
+### Чего не делает
+
+- Не проверяет HTTP-ответ провайдера и не занимает домены; оценка только по DNS-ошибкам и fingerprint'ам.
+- Не меняет прежний id находки, severity critical и рекомендацию.
+- Временные ошибки не дают takeover-находки (консервативно), даже если цель потенциально висячая.
+
+### Что осталось непонятным / на заметку
+
+- Несколько CNAME-записей у одного имени обрабатываются как несколько независимых цепочек; берётся первый CNAME на каждом шаге цепочки.
+- Ошибка `resolveCname` на первом шаге трактуется как отсутствие CNAME (пустой результат); ошибка на промежуточном/конечном шаге просто завершает цепочку, после чего цель проверяется через A/AAAA.
+- При достижении `maxDepth` дальнейшие CNAME не запрашиваются: провайдер за пределами лимита не будет обнаружен (консервативно).
+
 ## 2026-12-25 — отсутствие CAA, MTA-STS и TLS-RPT не попадало в DNS-аудит
 
 ### Ручной сценарий

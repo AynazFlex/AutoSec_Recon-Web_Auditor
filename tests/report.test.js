@@ -773,3 +773,57 @@ test("renderReport пустой/старый dnsAudit без CAA/MTA-STS/TLS-RPT
         assert.ok(!html.includes("TLS-RPT Record"));
     }
 });
+
+test("renderReport показывает chain/reason CNAME и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        dnsAudit: {
+            spf: null,
+            dmarc: null,
+            cnames: [
+                {
+                    subdomain: "sub.example.com",
+                    cname: xss,
+                    provider: "GitHub Pages",
+                    takeoverRisk: true,
+                    chain: ["sub.example.com", "mid.example.com", xss],
+                    reason: xss,
+                },
+            ],
+        },
+    });
+
+    assert.ok(html.includes("sub.example.com"));
+    assert.ok(html.includes("GitHub Pages"));
+    assert.ok(html.includes("RISK"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+    assert.ok(html.includes("sub.example.com → mid.example.com"));
+});
+
+test("renderReport старый формат cnames без chain/reason не ломается", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        dnsAudit: {
+            spf: null,
+            dmarc: null,
+            cnames: [
+                {
+                    subdomain: "old.example.com",
+                    cname: "old.github.io",
+                    provider: "GitHub Pages",
+                    takeoverRisk: false,
+                },
+            ],
+        },
+    });
+
+    assert.ok(html.includes("old.example.com"));
+    assert.ok(html.includes("old.github.io"));
+    assert.ok(html.includes("GitHub Pages"));
+    assert.ok(!html.includes("undefined"));
+    assert.ok(!html.includes("[object Object]"));
+});

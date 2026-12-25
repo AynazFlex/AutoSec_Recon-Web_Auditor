@@ -31,6 +31,7 @@ import {
     evaluateTlsRpt,
     resolveCaaSafe,
 } from "./lib/dns-audit.js";
+import { resolveTakeover, buildTakeoverFinding } from "./lib/takeover.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -103,20 +104,6 @@ function isFileNotEmpty(filePath) {
 }
 
 // === АУДИТ DNS ===
-const CLOUD_FINGERPRINTS = [
-    { name: "GitHub Pages", pattern: /\.github\.io$/i },
-    { name: "Heroku", pattern: /\.herokuapp\.com$/i },
-    { name: "Amazon S3", pattern: /\.s3[.-][a-z0-9-]*\.amazonaws\.com$/i },
-    { name: "Amazon S3 (legacy)", pattern: /\.s3\.amazonaws\.com$/i },
-    { name: "Azure", pattern: /\.azurewebsites\.net$/i },
-    { name: "Zendesk", pattern: /\.zendesk\.com$/i },
-    { name: "Shopify", pattern: /\.myshopify\.com$/i },
-    { name: "Bitbucket", pattern: /\.bitbucket\.io$/i },
-    { name: "Netlify", pattern: /\.netlify\.app$/i },
-    { name: "Vercel", pattern: /\.vercel\.app$/i },
-    { name: "Surge", pattern: /\.surge\.sh$/i },
-    { name: "Unbounce", pattern: /\.unbouncepages\.com$/i },
-];
 
 async function auditMailDns(domain) {
     console.log(
@@ -234,42 +221,19 @@ async function auditSubdomainTakeover(domains) {
     const uniqueDomains = [...new Set(domains.filter(Boolean))];
 
     const results = await mapLimit(uniqueDomains, config.dnsConcurrency, async (subdomain) => {
-        const cnames = await dns.resolveCname(subdomain).catch(() => []);
-        const entries = [];
+        const entries = await resolveTakeover(subdomain, {
+            resolveCname: (host) => dns.resolveCname(host),
+            resolve4: (host) => dns.resolve4(host),
+            resolve6: (host) => dns.resolve6(host),
+        }).catch(() => []);
 
-        for (const target of cnames) {
-            const matched = CLOUD_FINGERPRINTS.find((fingerprint) =>
-                fingerprint.pattern.test(target)
+        for (const entry of entries) {
+            if (!entry.takeoverRisk) continue;
+            const finding = buildTakeoverFinding(entry);
+            if (finding) add(finding);
+            console.log(
+                `  \x1b[31m[!] TAKEOVER: ${entry.subdomain} → ${entry.provider} (${entry.chain.join(" → ")})\x1b[0m`
             );
-            if (!matched) continue;
-
-            const checks = await Promise.allSettled([
-                dns.resolve4(target),
-                dns.resolve6(target),
-            ]);
-            const dangling = checks.every((check) => check.status === "rejected");
-
-            entries.push({
-                subdomain,
-                cname: target,
-                provider: matched.name,
-                takeoverRisk: dangling,
-            });
-
-            if (dangling) {
-                add({
-                    id: `takeover.${subdomain}`,
-                    title: `Возможен subdomain takeover: ${subdomain}`,
-                    severity: "critical",
-                    category: "takeover",
-                    evidence: `CNAME ${subdomain} → ${target} (${matched.name}); цель не резолвится`,
-                    recommendation:
-                        "Удалите CNAME или займите имя у провайдера. Проверьте домен в панели облака.",
-                });
-                console.log(
-                    `  \x1b[31m[!] TAKEOVER: ${subdomain} → ${target} (${matched.name})\x1b[0m`
-                );
-            }
         }
 
         return entries;
