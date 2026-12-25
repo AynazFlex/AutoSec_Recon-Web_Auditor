@@ -13,7 +13,7 @@
 - Node.js: `>=18.13`
 - Статус: рабочий прототип, P0 закрыт, F0.1 (Finding v2), F0.2 (scope + HTTP), F0.3 (JSON/SARIF + baseline), F0.4 (`npm run check` + CI), D1.1 (auth-профили и роли), D1.2a (краулер: ссылки и формы), D1.2b (краулер: JS/параметры), D1.3 (API discovery), D1.4 (инвентарь технологий), D1.5 (единое хранилище инвентаря), C2.1 (фреймворк проверок), C2.2 (пассивные клиентские проверки), C2.3a (reflected XSS), C2.3b (error/time-based SQLi), C2.3c (path traversal/LFI + SSRF), C2.4 (контроль доступа), C2.5 (аутентификация и сессии), C2.6 (загрузка файлов и race conditions), C2.7 (зависимости и CVE), R3.1 (evidence и redaction), R3.2 (Report v2), R3.3 (retest и baseline), R3.4 (CI-артефакты и уведомления), L4.1 (Docker-лаборатория) и L4.2 (E2E-сценарии) закрыты, финальный аудит выполнен, документация актуализирована, тесты и CI зелёные, отчёт работает офлайн.
 - Последний коммит: см. `git log -1` (рабочее дерево должно быть чистым).
-- Текущий фокус: очередь `PENTEST_ROADMAP.md` и `AGENT_TASKS.md` (T1b–T7) закрыты, финальный аудит завершён. Спланирована recon-only очередь `AGENT_TASKS_DEEPENING.md` (R1–R14, одна сессия = одна задача = один атомарный коммит); R1 (SPF/DMARC: лимит DNS-lookup, `pct`, `rua`) закрыта; следующая задача — R2 (CAA, MTA-STS, TLS-RPT в DNS-аудите). Открытые пункты бэклога — в «Ближайших задачах» ниже.
+- Текущий фокус: очередь `PENTEST_ROADMAP.md` и `AGENT_TASKS.md` (T1b–T7) закрыты, финальный аудит завершён. Спланирована recon-only очередь `AGENT_TASKS_DEEPENING.md` (R1–R14, одна сессия = одна задача = один атомарный коммит); R1 (SPF/DMARC) и R2 (CAA, MTA-STS, TLS-RPT) закрыты; следующая задача — R3 (subdomain takeover: CNAME-цепочки, transient-ошибки, fingerprint'ы). Открытые пункты бэклога — в «Ближайших задачах» ниже.
 
 ## Что уже сделано
 
@@ -30,6 +30,7 @@
 - Guard против TUN/VPN перед nmap (`lib/nmap-guard.js`): проверка маршрута до цели (`route -n get` на macOS, `ip route get` на Linux); если интерфейс туннельный (`utun*`/`tun*`/`tap*`/`wg*`/`tailscale*` и т.п.), nmap пропускается с предупреждением и записью `summary.nmap = { skipped: true, reason: "tunnel-route", interface, ip }` (TUN-прокси локально завершает TCP → ложные `open`/таймауты). Осознанный запуск через VPN — `--allow-proxied-nmap` / `nmap.requireDirectRoute: false`. Тесты `tests/nmap-guard.test.js` и `tests/config.test.js`.
 
 - R1 (`lib/dns-audit.js`, `scanner.js`, `lib/report.js`): чистые функции `flattenTxtRecords`, `evaluateSpf`, `evaluateDmarc` без сетевых вызовов. SPF считает DNS-lookup (`include`/`a`/`mx`/`ptr`/`exists`/`redirect`; `ip4`/`ip6`/`all`/`exp=` не считаются), при >10 добавляет `dns.spf.lookup-limit` (medium) и пишет `dnsAudit.spf.lookups`; прежние статусы и id (`dns.spf.missing/multiple/plus-all/softfail/no-all`) сохранены. DMARC парсит теги `p`/`pct`/`rua` с пробелами и в любом регистре, добавляет `dns.dmarc.pct` (low при `pct < 100`) и `dns.dmarc.no-rua` (info при отсутствии/пустом `rua`), сохраняет `dns.dmarc.missing/none`; `scanSummary.dnsAudit.dmarc` содержит `policy/pct/rua`. В DNS-секции отчёта показаны `DNS-lookup`, `policy`, `pct`, `rua` через `escapeHtml`; сетевые вызовы `dns.resolveTxt` не менялись. Тесты `tests/dns-audit.test.js` и `tests/report.test.js`.
+- R2 (`lib/dns-audit.js`, `scanner.js`, `lib/report.js`): чистые функции `evaluateCaa` (объекты `issue`/`issuewild`/`iodef`/`critical` и строки; пустые/мусорные → `dns.caa.missing` low), `evaluateMtaSts` (`v=STSv1` с учётом регистра/пробелов/вложенных TXT → ok с пометкой «DNS-запись есть, HTTPS-политика не проверялась»; иначе `dns.mta-sts.missing` low) и `evaluateTlsRpt` (`v=TLSRPTv1` → ok; иначе `dns.tls-rpt.missing` info); `resolveCaaSafe` не падает при отсутствии `dns.resolveCaa`/ошибке. `scanner.js` добавил `auditTransportDns` (только `resolveCaa`/`resolveTxt`, без HTTP), пишет `dnsAudit.caa/mtaSts/tlsRpt` и находки через `add`. В DNS-секции отчёта условно показываются CAA/MTA-STS/TLS-RPT через `escapeHtml`, старые summary без полей безопасны. Тесты `tests/dns-audit.test.js` и `tests/report.test.js`.
 - Сравнение прогонов (`lib/diff.js`): diff.json + секция в отчёте — новые, исчезнувшие и сохранившиеся находки.
 - Санитизация Metasploit RC.
 - Единая модель находок: `critical/high/medium/low/info` + рекомендации.
@@ -67,7 +68,7 @@
 - C2.7 (`lib/checks/cve.js`): `cve.inventory` (пассивно превращает точные совпадения офлайн-кэша OSV/NVD и `npm audit` из единого inventory в находки; в evidence есть версия и источник, без кэша CVE не выдумываются), `cve.nuclei` (двойной opt-in: `--active` + `checks.cve.nuclei=true`; запускает nuclei только с `-tags cve`, `-exclude-tags intrusive,bruteforce,fuzz,dos`, `-no-interactsh`, ограниченными rate/concurrency/timeout; результат — кандидат на ручное подтверждение). `runChecks` поддерживает per-check `timeoutMs`; `createDefaultCheckRegistry` принимает `options.cve`. При включённых проверках CVE-находки создаёт `cve.inventory`, а не этап инвентаря (без дублей).
 - R3.1 (`lib/evidence.js`, `lib/finding.js`, `lib/report.js`, `lib/checks/index.js`): единый redaction для evidence — секретные заголовки, значения query/hash (`token`, `password`, `api_key` и т.п.), Bearer/Basic, JWT, `key=value`-секреты, приватные ключи, AWS-ключи, e-mail и телефоны; `redactText`/`redactUrl`/`redactFinding` идемпотентны. Evidence-коллектор поддерживает request/response body, PoC и скриншоты (только PNG/JPEG/WebP/GIF, лимиты числа и размера); Finding v2 получил `poc` и `screenshots`; HTML-отчёт показывает раскрывающийся блок «Доказательства» и повторно маскирует данные.
 - R3.2 (`lib/report.js`): executive summary с итоговой оценкой риска, счётчиками, охватом, главными рисками и первоочередными действиями; у находки — бизнес-влияние по severity/категории, CVSS с качественной оценкой (бейдж только при явной оценке, `null`/пустые значения не дают `CVSS 0.0 (None)`), блок «Воспроизведение» из `reproduction`/PoC/request/наблюдаемого признака, рекомендация и безопасные ссылки; retest-статусы `Новая`/`Открыта`/`Исправлена`/`Нет сравнения` на основе `diff` (сводка в executive summary и бейджи в карточках); `javascript:`-ссылки и данные target экранируются; секция краулера показывает экранированный список Disallow-путей `robots.txt` с пояснением (информационный контекст, не находка — счётчики и экспорт не меняются).
-- Тесты `node:test` (321 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления, дедупликации headers/checks и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
+- Тесты `node:test` (331 шт.), включая интеграционный прогон auth-ролей, краулера, JS-endpoint'ов, API discovery, инвентаря технологий, единого `inventory.json`, фреймворка проверок, пассивных клиентских проверок, reflected XSS, SQLi, path traversal/LFI, SSRF с реальным OOB-callback, контроля доступа, JWT/сессий, upload-поверхности, race-эвристики, CVE/inventory+nuclei, redaction evidence, Report v2, манифест артефактов, webhook/Telegram-уведомления, дедупликации headers/checks и Docker-лабораторию (compose/манифест/smoke); CI, LICENSE MIT, `npm audit` — 0 уязвимостей.
 
 ## Проверка
 
@@ -99,7 +100,7 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 - `lib/scope.js` — createScope: allowlist доменов/IP и проверка URL.
 - `lib/http.js` — createHttpClient: scope, auth только по strict TLS, rate limit, timeout, лимит тела, редиректы, safe mode; createRateLimiter.
 - `lib/findings.js` — buildHeaderFindings, buildFuzzFindings.
-- `lib/dns-audit.js` — чистые функции DNS-аудита: flattenTxtRecords, evaluateSpf (лимит 10 lookup), evaluateDmarc (policy/pct/rua) и находки SPF/DMARC.
+- `lib/dns-audit.js` — чистые функции DNS-аудита: flattenTxtRecords, evaluateSpf (лимит 10 lookup), evaluateDmarc (policy/pct/rua), evaluateCaa/evaluateMtaSts/evaluateTlsRpt, resolveCaaSafe и находки DNS/почты.
 - `lib/crawl.js` — crawlSite, extractLinks/extractForms/extractScripts/extractJsEndpoints, robots/sitemap, buildCrawlFindings.
 - `lib/api.js` — discoverApi, parseOpenApiSpec, buildApiCandidates, buildApiFindings (OpenAPI/GraphQL/endpoint'ы).
 - `lib/inventory.js` — detectTechnologies, extractNextData/extractChunkPaths, matchAdvisories, parseNpmAuditOutput, buildInventory/buildInventoryFindings; buildUnifiedInventory/validateInventory и INVENTORY_SCHEMA (единый inventory.json).
@@ -150,12 +151,21 @@ End-to-end smoke (без внешних целей): локальный HTTP/HTT
 План пересобран только под recon: задачи по проверкам, отчёту, фреймворку и
 Docker-лаборатории из прежнего U1–U14 исключены.
 
-1. R2 — CAA, MTA-STS, TLS-RPT в DNS-аудите.
-2. R3 — takeover: CNAME-цепочки, transient-ошибки, fingerprint'ы.
-3. R4 — структурированный инвентарь live-хостов из httpx.
-4. R5–R14 — TLS (weak-протоколы, SAN), JS-OSINT и source maps, API discovery (spec-URL из JS/краулера, `requestBody`), версии клиентских JS-библиотек, краулер (iframe/frame/embed/object/meta refresh/base), структурированный Nmap, CMS-детект, FFUF (расширения и JSON), офлайн E2E разведки.
+1. R3 — takeover: CNAME-цепочки, transient-ошибки, fingerprint'ы.
+2. R4 — структурированный инвентарь live-хостов из httpx.
+3. R5–R14 — TLS (weak-протоколы, SAN), JS-OSINT и source maps, API discovery (spec-URL из JS/краулера, `requestBody`), версии клиентских JS-библиотек, краулер (iframe/frame/embed/object/meta refresh/base), структурированный Nmap, CMS-детект, FFUF (расширения и JSON), офлайн E2E разведки.
 
 ## Журнал сессий
+
+### 2026-12-25 (R2: CAA, MTA-STS, TLS-RPT в DNS-аудите)
+
+- Задача: R2 — CAA, MTA-STS, TLS-RPT в DNS-аудите.
+- Статус: done.
+- Изменено: `lib/dns-audit.js` (`evaluateCaa`, `evaluateMtaSts`, `evaluateTlsRpt`, `resolveCaaSafe`; находки `dns.caa.missing`, `dns.mta-sts.missing`, `dns.tls-rpt.missing`), `scanner.js` (`auditTransportDns` после `auditMailDns`: `resolveCaaSafe`, `resolveTxt("_mta-sts.")`/`resolveTxt("_smtp._tls.")`, запись `dnsAudit.caa/mtaSts/tlsRpt`, graceful fallback для `resolveCaa`), `lib/report.js` (условные записи CAA/MTA-STS/TLS-RPT с экранированием), `tests/dns-audit.test.js` (положительные/отрицательные/граничные CAA/MTA-STS/TLS-RPT и `resolveCaaSafe`), `tests/report.test.js` (экранирование и совместимость), `README.md`, этот файл, `notes/LEARNING.md`.
+- Проверки: `node --test tests/dns-audit.test.js tests/report.test.js` — 52/52; `npm run check` — 331/331, синтаксис, `bash -n`, `npm audit` 0 уязвимостей; `node --check scanner.js` — без ошибок.
+- Следующий шаг: R3 — takeover: CNAME-цепочки, transient-ошибки, fingerprint'ы.
+- Блокеры: нет.
+- Примечание: HTTP-запросов к `/.well-known/mta-sts.txt` нет; проверяется только наличие DNS-записей, политика MTA-STS — вручную. Новые поля попадают в summary только при наличии, старые summary рендерятся без изменений.
 
 ### 2026-12-25 (R1: SPF/DMARC — лимит DNS-lookup, pct, rua)
 

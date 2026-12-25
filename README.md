@@ -17,6 +17,7 @@
   * Проверка наличия и конфигурации **SPF** и **DMARC** записей (только чтение DNS, без HTTP-запросов и отправки почты).
   * Детект нескольких SPF-записей, политик `+all`, `~all`/`?all`, отсутствия `all` и превышения лимита **10 DNS-lookup** (`include`/`a`/`mx`/`ptr`/`exists`/`redirect`; `ip4`/`ip6`/`all`/`exp=` не считаются).
   * Для DMARC: политика `p=none`, неполное применение `pct<100`, отсутствие `rua` (адреса агрегированных отчётов); `policy`, `pct`, `rua` и число lookup попадают в `summary.json` и DNS-секцию отчёта.
+  * **CAA**, **MTA-STS** (`_mta-sts.<domain>`, `v=STSv1`) и **TLS-RPT** (`_smtp._tls.<domain>`, `v=TLSRPTv1`): проверяется только наличие/разбор DNS-записи (находки `dns.caa.missing`, `dns.mta-sts.missing`, `dns.tls-rpt.missing`). HTTPS-политика MTA-STS (`/.well-known/mta-sts.txt`) не запрашивается и проверяется вручную; отсутствие `dns.resolveCaa` или ошибка DNS не роняют скан.
   * Анализ **CNAME всех поддоменов** на **Subdomain Takeover** (GitHub Pages, Heroku, AWS S3, Azure, Zendesk, Shopify, Netlify, Vercel и др.) с проверкой «висячих» целей.
 * **Проверка доступности хостов**: Валидация живых HTTP/HTTPS узлов через `httpx`.
 * **DNS Резолвинг**: Получение IP-адресов с помощью `dnsx`.

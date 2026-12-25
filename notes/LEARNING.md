@@ -1,5 +1,38 @@
 # Учебные заметки
 
+## 2026-12-25 — отсутствие CAA, MTA-STS и TLS-RPT не попадало в DNS-аудит
+
+### Ручной сценарий
+
+1. Запустить `node scanner.js example.com` для домена без CAA-записи, без TXT `_mta-sts.example.com` (`v=STSv1`) и без TXT `_smtp._tls.example.com` (`v=TLSRPTv1`).
+2. Открыть `summary.json` (`dnsAudit`) и DNS-секцию `report.html`.
+
+### Наблюдаемый признак
+
+`auditMailDns` проверял только SPF и DMARC; CAA, MTA-STS и TLS-RPT не запрашивались и не отображались, соответствующих находок не было.
+
+### Почему это баг
+
+Транспортная защита почты (какие CA могут выпускать сертификаты, MTA-STS и отчёты TLS-RPT) — пассивный DNS-контекст, который можно собрать без HTTP-запросов и активных действий, но он не был подключён к разведке.
+
+### Что делает сканер
+
+- `lib/dns-audit.js`: `evaluateCaa` принимает объекты `dns.resolveCaa` (`issue`/`issuewild`/`iodef`/`critical`) и строки; пустые/`null`/мусорные значения дают `dns.caa.missing` (low, evidence — домен), записи без `issue` (например только `issuewild`/`iodef`) считаются наличием; `evaluateMtaSts` ищет TXT с `v=STSv1` (регистр/пробелы, плоские и вложенные массивы; `v=spf1` не путается), при отсутствии — `dns.mta-sts.missing` (low), при наличии detail явно говорит «DNS-запись есть, HTTPS-политика не проверялась»; `evaluateTlsRpt` ищет `v=TLSRPTv1`, иначе `dns.tls-rpt.missing` (info). `resolveCaaSafe` возвращает `[]`, если `dns.resolveCaa` отсутствует, бросает ошибку или вернул не массив.
+- `scanner.js`: `auditTransportDns(domain)` вызывается после `auditMailDns`, делает только `resolveCaaSafe(dns, domain)` и `dns.resolveTxt("_mta-sts." + domain)` / `dns.resolveTxt("_smtp._tls." + domain)` с `.catch(() => [])`, пишет `dnsAudit.caa/mtaSts/tlsRpt` (`status`, `detail`) и findings через `add`.
+- `lib/report.js`: в DNS-секции условно (только если поле есть) выводятся записи `CAA Record`, `MTA-STS Record`, `TLS-RPT Record` со статусом и экранированным detail.
+
+### Чего не делает
+
+- Не запрашивает `https://mta-sts.<domain>/.well-known/mta-sts.txt` и не делает никаких HTTP-запросов; проверяется только наличие DNS-записи, политика MTA-STS проверяется вручную.
+- Не валидирует синтаксис CAA сверх извлечения тегов и не проверяет, соответствует ли реальный сертификат CAA.
+- Не меняет прежние поля/находки SPF/DMARC, Finding v2 и CLI-флаги.
+
+### Что осталось непонятным / на заметку
+
+- `evaluateCaa` принимает строки CAA как есть (например `0 issue "pki.goog"`), не разбирая их на поля; объекты нормализуются в `issue=...; issuewild=...; iodef=...` с добавлением `critical=N` при `critical > 0`.
+- Записи CAA без тегов `issue`/`issuewild`/`iodef` (даже с `critical`) считаются мусором и дают `dns.caa.missing`; это сознательное решение, чтобы не считать пустой объект валидной записью.
+- В report записи CAA/MTA-STS/TLS-RPT не выводятся для старых summary, где этих полей нет (в отличие от SPF/DMARC, которые рендерятся всегда).
+
 ## 2026-12-25 — SPF-лимит 10 lookup и неполный DMARC не были видны в DNS-аудите
 
 ### Ручной сценарий

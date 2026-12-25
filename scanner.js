@@ -23,7 +23,14 @@ import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
 import { resolveRunDir } from "./lib/diff.js";
 import { detectTunnelRoute } from "./lib/nmap-guard.js";
-import { evaluateSpf, evaluateDmarc } from "./lib/dns-audit.js";
+import {
+    evaluateSpf,
+    evaluateDmarc,
+    evaluateCaa,
+    evaluateMtaSts,
+    evaluateTlsRpt,
+    resolveCaaSafe,
+} from "./lib/dns-audit.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -63,7 +70,7 @@ const scanSummary = {
     domain: TARGET_DOMAIN,
     timestamp: new Date().toLocaleString("ru-RU"),
     subdomains: [],
-    dnsAudit: { spf: null, dmarc: null, cnames: [] },
+    dnsAudit: { spf: null, dmarc: null, caa: null, mtaSts: null, tlsRpt: null, cnames: [] },
     liveHosts: [],
     openPorts: [],
     securityHeaders: [],
@@ -158,6 +165,64 @@ async function auditMailDns(domain) {
         }
     } catch (err) {
         console.error(`[-] Ошибка проверки DMARC: ${err.message}`);
+    }
+}
+
+async function auditTransportDns(domain) {
+    console.log(
+        `\n\x1b[34m--- ЭТАП: DNS-аудит CAA, MTA-STS, TLS-RPT для ${domain} ---\x1b[0m`
+    );
+
+    try {
+        const caaRecords = await resolveCaaSafe(dns, domain);
+        const caa = evaluateCaa(caaRecords, domain);
+        scanSummary.dnsAudit.caa = { status: caa.status, detail: caa.detail };
+        for (const finding of caa.findings) add(finding);
+        if (caa.status === "missing") {
+            console.log(`  \x1b[33m[!] CAA-запись отсутствует\x1b[0m`);
+        } else {
+            console.log(`  \x1b[32m[✓] CAA найдена:\x1b[0m ${caa.detail}`);
+        }
+    } catch (err) {
+        console.error(`[-] Ошибка проверки CAA: ${err.message}`);
+    }
+
+    try {
+        const mtaStsRecords = await dns
+            .resolveTxt(`_mta-sts.${domain}`)
+            .catch(() => []);
+        const mtaSts = evaluateMtaSts(mtaStsRecords, domain);
+        scanSummary.dnsAudit.mtaSts = {
+            status: mtaSts.status,
+            detail: mtaSts.detail,
+        };
+        for (const finding of mtaSts.findings) add(finding);
+        if (mtaSts.status === "missing") {
+            console.log(`  \x1b[33m[!] MTA-STS DNS-запись отсутствует\x1b[0m`);
+        } else {
+            console.log(`  \x1b[32m[✓] MTA-STS:\x1b[0m ${mtaSts.detail}`);
+        }
+    } catch (err) {
+        console.error(`[-] Ошибка проверки MTA-STS: ${err.message}`);
+    }
+
+    try {
+        const tlsRptRecords = await dns
+            .resolveTxt(`_smtp._tls.${domain}`)
+            .catch(() => []);
+        const tlsRpt = evaluateTlsRpt(tlsRptRecords, domain);
+        scanSummary.dnsAudit.tlsRpt = {
+            status: tlsRpt.status,
+            detail: tlsRpt.detail,
+        };
+        for (const finding of tlsRpt.findings) add(finding);
+        if (tlsRpt.status === "missing") {
+            console.log(`  \x1b[33m[!] TLS-RPT DNS-запись отсутствует\x1b[0m`);
+        } else {
+            console.log(`  \x1b[32m[✓] TLS-RPT:\x1b[0m ${tlsRpt.detail}`);
+        }
+    } catch (err) {
+        console.error(`[-] Ошибка проверки TLS-RPT: ${err.message}`);
     }
 }
 
@@ -382,6 +447,7 @@ async function main() {
         .filter(Boolean);
 
     await auditMailDns(TARGET_DOMAIN);
+    await auditTransportDns(TARGET_DOMAIN);
     await auditSubdomainTakeover([TARGET_DOMAIN, ...scanSummary.subdomains]);
 
     const liveFile = `${OUTPUT_PREFIX}_live.txt`;

@@ -725,3 +725,51 @@ test("renderReport старый dnsAudit без новых полей безоп
     assert.ok(!html.includes("pct:"));
     assert.ok(!html.includes("rua:"));
 });
+
+test("renderReport показывает CAA, MTA-STS и TLS-RPT и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        dnsAudit: {
+            spf: { status: "ok", detail: "v=spf1 -all", lookups: 1 },
+            dmarc: { status: "ok", detail: "v=DMARC1; p=reject" },
+            caa: { status: "ok", detail: xss },
+            mtaSts: { status: "missing", detail: xss },
+            tlsRpt: { status: "ok", detail: xss },
+            cnames: [],
+        },
+    });
+
+    assert.ok(html.includes("CAA Record"));
+    assert.ok(html.includes("MTA-STS Record"));
+    assert.ok(html.includes("TLS-RPT Record"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport пустой/старый dnsAudit без CAA/MTA-STS/TLS-RPT безопасен", () => {
+    for (const dnsAudit of [
+        undefined,
+        {},
+        { spf: null, dmarc: null, cnames: [] },
+        {
+            spf: { status: "missing", detail: "Запись отсутствует" },
+            dmarc: { status: "missing", detail: "Запись отсутствует" },
+            caa: null,
+            mtaSts: null,
+            tlsRpt: null,
+            cnames: [],
+        },
+    ]) {
+        const html = renderReport({
+            domain: "example.com",
+            findings: [],
+            dnsAudit,
+        });
+        assert.ok(html.includes("Почтовая безопасность (DNS)"));
+        assert.ok(!html.includes("CAA Record"));
+        assert.ok(!html.includes("MTA-STS Record"));
+        assert.ok(!html.includes("TLS-RPT Record"));
+    }
+});

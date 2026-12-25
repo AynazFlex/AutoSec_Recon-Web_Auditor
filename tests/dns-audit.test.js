@@ -4,6 +4,10 @@ import {
     flattenTxtRecords,
     evaluateSpf,
     evaluateDmarc,
+    evaluateCaa,
+    evaluateMtaSts,
+    evaluateTlsRpt,
+    resolveCaaSafe,
 } from "../lib/dns-audit.js";
 
 const ids = (result) => result.findings.map((finding) => finding.id);
@@ -214,4 +218,154 @@ test("evaluateDmarc: регистр, пробелы и массив массив
     assert.equal(result.pct, 75);
     assert.equal(result.rua, "mailto:a@example.com");
     assert.deepEqual(ids(result), ["dns.dmarc.pct"]);
+});
+
+test("evaluateCaa: issue/issuewild/iodef в объектах и строках → ok без находок", () => {
+    const objects = evaluateCaa(
+        [
+            { critical: 0, issue: "letsencrypt.org" },
+            { critical: 0, issuewild: "example.org" },
+            { critical: 128, iodef: "mailto:security@example.com" },
+        ],
+        "example.com"
+    );
+    assert.equal(objects.status, "ok");
+    assert.deepEqual(ids(objects), []);
+    assert.ok(objects.detail.includes("issue"));
+    assert.ok(objects.detail.includes("letsencrypt.org"));
+    assert.ok(objects.detail.includes("issuewild"));
+    assert.ok(objects.detail.includes("iodef"));
+
+    const strings = evaluateCaa(
+        ['0 issue "pki.goog"', "issuewild ;"],
+        "example.com"
+    );
+    assert.equal(strings.status, "ok");
+    assert.deepEqual(ids(strings), []);
+    assert.ok(strings.detail.includes("pki.goog"));
+});
+
+test("evaluateCaa: отсутствие записей/пустые/мусорные значения → dns.caa.missing (low)", () => {
+    for (const value of [[], null, undefined, [null], [""], ["   "], [{}]]) {
+        const result = evaluateCaa(value, "example.com");
+        assert.equal(result.status, "missing");
+        assert.deepEqual(ids(result), ["dns.caa.missing"]);
+        assert.equal(result.findings[0].severity, "low");
+        assert.equal(result.findings[0].evidence, "example.com");
+    }
+});
+
+test("evaluateCaa: записи без issue всё равно считаются наличием", () => {
+    const wildcard = evaluateCaa([{ issuewild: "ca.example" }], "example.com");
+    assert.equal(wildcard.status, "ok");
+    assert.deepEqual(ids(wildcard), []);
+    assert.ok(wildcard.detail.includes("issuewild"));
+
+    const iodef = evaluateCaa(
+        [{ critical: 128, iodef: "mailto:sec@example.com" }],
+        "example.com"
+    );
+    assert.equal(iodef.status, "ok");
+    assert.deepEqual(ids(iodef), []);
+
+    const criticalOnly = evaluateCaa(
+        [{ critical: 128, issue: "" }],
+        "example.com"
+    );
+    assert.equal(criticalOnly.status, "missing");
+});
+
+test("evaluateMtaSts: v=STSv1 с регистром/пробелами и массивом массивов → ok", () => {
+    const flat = evaluateMtaSts(["v=STSv1; id=20260101"], "example.com");
+    assert.equal(flat.status, "ok");
+    assert.deepEqual(ids(flat), []);
+    assert.ok(flat.detail.includes("HTTPS-политика не проверялась"));
+    assert.ok(flat.detail.includes("v=STSv1"));
+
+    const nested = evaluateMtaSts(
+        [["unrelated TXT"], ["  V = STSv1 ; ID=abc123  "]],
+        "example.com"
+    );
+    assert.equal(nested.status, "ok");
+    assert.deepEqual(ids(nested), []);
+    assert.ok(nested.detail.includes("V = STSv1"));
+});
+
+test("evaluateMtaSts: пустые/мусорные TXT и v=spf1 → dns.mta-sts.missing (low)", () => {
+    for (const value of [
+        [],
+        null,
+        undefined,
+        ["", "   "],
+        ["v=spf1 include:_spf.example.com -all"],
+        ["garbage"],
+        [["v=spf1 -all"]],
+    ]) {
+        const result = evaluateMtaSts(value, "example.com");
+        assert.equal(result.status, "missing");
+        assert.deepEqual(ids(result), ["dns.mta-sts.missing"]);
+        assert.equal(result.findings[0].severity, "low");
+        assert.equal(result.findings[0].evidence, "_mta-sts.example.com");
+    }
+});
+
+test("evaluateTlsRpt: v=TLSRPTv1 с rua, регистром и вложенным массивом → ok", () => {
+    const flat = evaluateTlsRpt(
+        ["v=TLSRPTv1; rua=mailto:tlsrpt@example.com"],
+        "example.com"
+    );
+    assert.equal(flat.status, "ok");
+    assert.deepEqual(ids(flat), []);
+    assert.ok(flat.detail.includes("TLSRPTv1"));
+
+    const nested = evaluateTlsRpt(
+        [["  v = tlsrptv1 ; RUA=mailto:reports@example.com "]],
+        "example.com"
+    );
+    assert.equal(nested.status, "ok");
+    assert.deepEqual(ids(nested), []);
+});
+
+test("evaluateTlsRpt: пустые/мусорные TXT и v=STSv1/v=spf1 → dns.tls-rpt.missing (info)", () => {
+    for (const value of [
+        [],
+        null,
+        undefined,
+        ["", "   "],
+        ["v=STSv1; id=1"],
+        ["v=spf1 -all"],
+        ["garbage"],
+        [["v=spf1 -all"]],
+    ]) {
+        const result = evaluateTlsRpt(value, "example.com");
+        assert.equal(result.status, "missing");
+        assert.deepEqual(ids(result), ["dns.tls-rpt.missing"]);
+        assert.equal(result.findings[0].severity, "info");
+        assert.equal(result.findings[0].evidence, "_smtp._tls.example.com");
+    }
+});
+
+test("resolveCaaSafe: отсутствие resolveCaa и ошибки не роняют скан", async () => {
+    assert.deepEqual(await resolveCaaSafe({}, "example.com"), []);
+    assert.deepEqual(await resolveCaaSafe(null, "example.com"), []);
+    assert.deepEqual(
+        await resolveCaaSafe(
+            {
+                resolveCaa: async () => {
+                    throw new Error("ENODATA");
+                },
+            },
+            "example.com"
+        ),
+        []
+    );
+    assert.deepEqual(
+        await resolveCaaSafe(
+            {
+                resolveCaa: async () => [{ issue: "letsencrypt.org" }],
+            },
+            "example.com"
+        ),
+        [{ issue: "letsencrypt.org" }]
+    );
 });
