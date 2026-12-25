@@ -23,6 +23,7 @@ import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
 import { resolveRunDir } from "./lib/diff.js";
 import { detectTunnelRoute } from "./lib/nmap-guard.js";
+import { evaluateSpf, evaluateDmarc } from "./lib/dns-audit.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -117,77 +118,20 @@ async function auditMailDns(domain) {
 
     try {
         const txtRecords = await dns.resolveTxt(domain).catch(() => []);
-        const flatTxt = txtRecords.flat();
-        const spfRecords = flatTxt.filter((record) => /^v=spf1\b/i.test(record));
+        const spf = evaluateSpf(txtRecords, domain);
 
-        if (spfRecords.length === 0) {
-            scanSummary.dnsAudit.spf = {
-                status: "missing",
-                detail: "Запись отсутствует",
-            };
-            add({
-                id: "dns.spf.missing",
-                title: "SPF-запись отсутствует",
-                severity: "high",
-                category: "dns",
-                evidence: domain,
-                recommendation:
-                    "Добавьте TXT-запись v=spf1 с перечнем легитимных отправителей и механизмом -all.",
-            });
+        scanSummary.dnsAudit.spf = {
+            status: spf.status,
+            detail: spf.detail,
+            ...(typeof spf.lookups === "number" ? { lookups: spf.lookups } : {}),
+        };
+        for (const finding of spf.findings) add(finding);
+
+        if (spf.status === "missing") {
             console.log(`  \x1b[31m[!] КРИТИЧНО: SPF-запись отсутствует!\x1b[0m`);
         } else {
-            if (spfRecords.length > 1) {
-                add({
-                    id: "dns.spf.multiple",
-                    title: "Несколько SPF-записей",
-                    severity: "high",
-                    category: "dns",
-                    evidence: spfRecords.join(" | "),
-                    recommendation:
-                        "Оставьте одну SPF-запись и объедините механизмы include/ip4/ip6.",
-                });
-            }
-
-            const spfRecord = spfRecords[0];
-            const qualifier = spfRecord.match(/([+\-~?])all\b/i)?.[1] ?? null;
-
-            let status = "ok";
-            if (qualifier === "+") {
-                status = "critical";
-                add({
-                    id: "dns.spf.plus-all",
-                    title: "SPF разрешает отправку от любого сервера (+all)",
-                    severity: "critical",
-                    category: "dns",
-                    evidence: spfRecord,
-                    recommendation:
-                        "Замените +all на -all и перечислите только доверенные отправители.",
-                });
-            } else if (qualifier === "~" || qualifier === "?") {
-                status = "warning";
-                add({
-                    id: "dns.spf.softfail",
-                    title: "SPF использует мягкую политику (~all/?all)",
-                    severity: "medium",
-                    category: "dns",
-                    evidence: spfRecord,
-                    recommendation:
-                        "После проверки легитимных отправителей перейдите на -all.",
-                });
-            } else if (qualifier === null) {
-                status = "warning";
-                add({
-                    id: "dns.spf.no-all",
-                    title: "В SPF отсутствует механизм all",
-                    severity: "medium",
-                    category: "dns",
-                    evidence: spfRecord,
-                    recommendation: "Добавьте завершающий механизм -all.",
-                });
-            }
-
-            scanSummary.dnsAudit.spf = { status, detail: spfRecord };
-            console.log(`  \x1b[32m[✓] SPF найдена:\x1b[0m ${spfRecord}`);
+            console.log(`  \x1b[32m[✓] SPF найдена:\x1b[0m ${spf.detail}`);
+            console.log(`  \x1b[36m[*] DNS-lookup в SPF: ${spf.lookups}\x1b[0m`);
         }
     } catch (err) {
         console.error(`[-] Ошибка проверки SPF: ${err.message}`);
@@ -196,47 +140,21 @@ async function auditMailDns(domain) {
     try {
         const dmarcDomain = `_dmarc.${domain}`;
         const dmarcRecords = await dns.resolveTxt(dmarcDomain).catch(() => []);
-        const flatDmarc = dmarcRecords.flat();
-        const dmarcRecord = flatDmarc.find((record) => /^v=DMARC1\b/i.test(record));
+        const dmarc = evaluateDmarc(dmarcRecords, domain);
 
-        if (!dmarcRecord) {
-            scanSummary.dnsAudit.dmarc = {
-                status: "missing",
-                detail: "Запись отсутствует",
-            };
-            add({
-                id: "dns.dmarc.missing",
-                title: "DMARC-запись отсутствует",
-                severity: "high",
-                category: "dns",
-                evidence: dmarcDomain,
-                recommendation:
-                    "Добавьте TXT-запись _dmarc с политикой p=quarantine или p=reject и адресом rua.",
-            });
+        scanSummary.dnsAudit.dmarc = {
+            status: dmarc.status,
+            detail: dmarc.detail,
+            policy: dmarc.policy,
+            pct: dmarc.pct,
+            rua: dmarc.rua,
+        };
+        for (const finding of dmarc.findings) add(finding);
+
+        if (dmarc.status === "missing") {
             console.log(`  \x1b[31m[!] КРИТИЧНО: DMARC-запись отсутствует!\x1b[0m`);
         } else {
-            const policy = dmarcRecord
-                .match(/p\s*=\s*(none|quarantine|reject)/i)?.[1]
-                ?.toLowerCase();
-            const isWeak = !policy || policy === "none";
-
-            scanSummary.dnsAudit.dmarc = {
-                status: isWeak ? "warning" : "ok",
-                detail: dmarcRecord,
-            };
-
-            if (isWeak) {
-                add({
-                    id: "dns.dmarc.none",
-                    title: "DMARC не блокирует поддельные письма (p=none)",
-                    severity: "medium",
-                    category: "dns",
-                    evidence: dmarcRecord,
-                    recommendation:
-                        "Переведите политику на p=quarantine, затем p=reject после анализа отчётов.",
-                });
-            }
-            console.log(`  \x1b[32m[✓] DMARC найдена:\x1b[0m ${dmarcRecord}`);
+            console.log(`  \x1b[32m[✓] DMARC найдена:\x1b[0m ${dmarc.detail}`);
         }
     } catch (err) {
         console.error(`[-] Ошибка проверки DMARC: ${err.message}`);

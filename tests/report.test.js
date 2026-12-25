@@ -677,3 +677,51 @@ test("renderReport v2 для пустого отчёта объясняет от
     assert.ok(html.includes("Риск не выявлен"));
     assert.ok(html.includes("ручной пентест"));
 });
+
+test("renderReport показывает новые поля DNS-аудита SPF/DMARC и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        dnsAudit: {
+            spf: {
+                status: "ok",
+                detail: "v=spf1 -all",
+                lookups: xss,
+            },
+            dmarc: {
+                status: "ok",
+                detail: "v=DMARC1; p=reject",
+                policy: xss,
+                pct: xss,
+                rua: xss,
+            },
+            cnames: [],
+        },
+    });
+
+    assert.ok(html.includes("DNS-lookup:"));
+    assert.ok(html.includes("policy:"));
+    assert.ok(html.includes("pct:"));
+    assert.ok(html.includes("rua:"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport старый dnsAudit без новых полей безопасен", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        dnsAudit: {
+            spf: { status: "missing", detail: "Запись отсутствует" },
+            dmarc: { status: "ok", detail: "v=DMARC1; p=reject" },
+            cnames: [],
+        },
+    });
+
+    assert.ok(html.includes("Почтовая безопасность (DNS)"));
+    assert.ok(!html.includes("DNS-lookup:"));
+    assert.ok(!html.includes("policy:"));
+    assert.ok(!html.includes("pct:"));
+    assert.ok(!html.includes("rua:"));
+});
