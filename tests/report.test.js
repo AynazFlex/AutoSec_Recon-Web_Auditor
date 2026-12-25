@@ -827,3 +827,41 @@ test("renderReport старый формат cnames без chain/reason не л�
     assert.ok(!html.includes("undefined"));
     assert.ok(!html.includes("[object Object]"));
 });
+
+test("renderReport показывает таблицу живых хостов из hosts и экранирует поля", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        hosts: [
+            {
+                url: `https://app.example.com/${xss}`,
+                status: 200,
+                title: xss,
+                tech: [xss, "Nginx"],
+                webserver: xss,
+                cdn: xss,
+                host: "app.example.com",
+                ip: "203.0.113.5",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("Живые хосты"));
+    assert.ok(html.includes("app.example.com"));
+    assert.ok(html.includes("Nginx"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport без hosts не рисует таблицу живых хостов", () => {
+    for (const hosts of [undefined, [], null]) {
+        const html = renderReport({
+            domain: "example.com",
+            findings: [],
+            ...(hosts === undefined ? {} : { hosts }),
+        });
+        assert.ok(!html.includes("Живые хосты"));
+        assert.ok(html.includes("Находок не обнаружено"));
+    }
+});

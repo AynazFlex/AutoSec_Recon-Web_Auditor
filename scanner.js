@@ -32,6 +32,7 @@ import {
     resolveCaaSafe,
 } from "./lib/dns-audit.js";
 import { resolveTakeover, buildTakeoverFinding } from "./lib/takeover.js";
+import { parseHttpxOutput } from "./lib/httpx.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -73,6 +74,7 @@ const scanSummary = {
     subdomains: [],
     dnsAudit: { spf: null, dmarc: null, caa: null, mtaSts: null, tlsRpt: null, cnames: [] },
     liveHosts: [],
+    hosts: [],
     openPorts: [],
     securityHeaders: [],
     fuzzResults: [],
@@ -420,6 +422,7 @@ async function main() {
         [
             "-l",
             subdomainsFile,
+            "-json",
             "-status-code",
             "-tech-detect",
             "-no-color",
@@ -436,11 +439,17 @@ async function main() {
     if (!httpxResult.ok) failures.push("httpx");
 
     if (isFileNotEmpty(liveFile)) {
-        scanSummary.liveHosts = fs
-            .readFileSync(liveFile, "utf-8")
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean);
+        const rawLive = fs.readFileSync(liveFile, "utf-8");
+        const hosts = parseHttpxOutput(rawLive, { domain: TARGET_DOMAIN });
+        if (hosts.length > 0) {
+            scanSummary.hosts = hosts;
+            scanSummary.liveHosts = hosts.map((host) => host.url);
+        } else {
+            scanSummary.liveHosts = rawLive
+                .split("\n")
+                .map((line) => line.trim())
+                .filter(Boolean);
+        }
     }
 
     const ipsFile = `${OUTPUT_PREFIX}_ips.txt`;
