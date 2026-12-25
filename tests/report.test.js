@@ -865,3 +865,53 @@ test("renderReport без hosts не рисует таблицу живых хо
         assert.ok(html.includes("Находок не обнаружено"));
     }
 });
+
+
+test("renderReport показывает weakProtocols TLS и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        tlsHosts: [
+            {
+                host: "weak.example.com",
+                valid: true,
+                issuer: "LE",
+                protocol: "TLSv1.3",
+                validTo: "2027-01-01T00:00:00.000Z",
+                daysRemaining: 90,
+                subject: "weak.example.com",
+                weakProtocols: ["TLSv1", xss],
+            },
+        ],
+    });
+
+    assert.ok(html.includes("weak.example.com"));
+    assert.ok(html.includes("TLSv1"));
+    assert.ok(html.includes("Weak:"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport старый tlsHosts без weakProtocols рендерится как раньше", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        tlsHosts: [
+            {
+                host: "old.example.com",
+                valid: true,
+                issuer: "LE",
+                protocol: "TLSv1.3",
+                validTo: "2027-01-01T00:00:00.000Z",
+                daysRemaining: 90,
+                subject: "old.example.com",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("old.example.com"));
+    assert.ok(html.includes("TLSv1.3"));
+    assert.ok(!html.includes("Weak:"));
+    assert.ok(!html.includes("undefined"));
+});

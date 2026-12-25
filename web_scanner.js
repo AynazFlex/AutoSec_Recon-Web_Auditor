@@ -15,6 +15,7 @@ import {
     buildTlsTargets,
     checkTlsHost,
     buildTlsFindings,
+    probeWeakProtocols,
 } from "./lib/tls.js";
 import {
     buildHeaderFindings,
@@ -456,22 +457,42 @@ async function checkAllTls(baseUrl) {
         checkTlsHost(target)
     );
 
-    scanSummary.tlsHosts = results;
+    const resultsWithWeak = await mapLimit(
+        results,
+        config.httpConcurrency,
+        async (result) => {
+            if (!result?.valid) return { ...result, weakProtocols: [] };
+            try {
+                const probe = await probeWeakProtocols(result);
+                return {
+                    ...result,
+                    weakProtocols: Array.isArray(probe.supported)
+                        ? probe.supported
+                        : [],
+                };
+            } catch {
+                return { ...result, weakProtocols: [] };
+            }
+        }
+    );
+
+    scanSummary.tlsHosts = resultsWithWeak;
 
     const apexHost = new URL(baseUrl).hostname;
     const apexTls =
-        results.find((result) => result.hostname === apexHost) || results[0];
+        resultsWithWeak.find((result) => result.hostname === apexHost) ||
+        resultsWithWeak[0];
     if (apexTls) {
         scanSummary.tls = { valid: apexTls.valid, error: apexTls.error };
     }
 
-    for (const finding of buildTlsFindings(results)) {
+    for (const finding of buildTlsFindings(resultsWithWeak)) {
         add(finding);
     }
 
-    const valid = results.filter((result) => result.valid).length;
+    const valid = resultsWithWeak.filter((result) => result.valid).length;
     console.log(
-        `  \x1b[36m[*] Проверено TLS: ${results.length} хостов, валидных: ${valid}\x1b[0m`
+        `  \x1b[36m[*] Проверено TLS: ${resultsWithWeak.length} хостов, валидных: ${valid}\x1b[0m`
     );
 
     return valid;
