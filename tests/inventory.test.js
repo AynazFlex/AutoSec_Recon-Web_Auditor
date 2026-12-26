@@ -6,6 +6,7 @@ import {
     detectTechnologies,
     extractNextData,
     extractScriptAssets,
+    extractClientLibraryComponents,
     extractManifestLinks,
     extractChunkPaths,
     compareVersions,
@@ -710,4 +711,221 @@ test("validateInventory находит нарушения схемы", () => {
     assert.ok(INVENTORY_SCHEMA.required.includes("urls"));
     assert.ok(INVENTORY_SCHEMA.required.includes("api"));
     assert.ok(INVENTORY_SCHEMA.required.includes("technologies"));
+});
+
+test("extractClientLibraryComponents извлекает точные версии из script/preload URL", () => {
+    const html = `
+<script src="https://cdn.example.test/static/jquery-3.5.1.min.js"></script>
+<link rel="preload" as="script" href="/vendor/lodash-4.17.21.js">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/4.6.0/js/bootstrap.bundle.min.js"></script>
+<script src="/js/moment-2.29.4.min.js"></script>
+<script src="/js/handlebars-4.7.7.min.js"></script>
+<script src="https://unpkg.com/vue@2.6.14/dist/vue.min.js"></script>
+<script src="/js/react-17.0.2.min.js"></script>
+<link rel="modulepreload" href="/js/underscore-1.13.6.min.js">
+`;
+
+    const components = extractClientLibraryComponents(
+        html,
+        "https://shop.test/catalog"
+    );
+    const byName = Object.fromEntries(
+        components.map((component) => [component.name, component])
+    );
+
+    assert.deepEqual(Object.keys(byName).sort(), [
+        "bootstrap",
+        "handlebars",
+        "jquery",
+        "lodash",
+        "moment",
+        "react",
+        "underscore",
+        "vue",
+    ]);
+    for (const component of components) {
+        assert.equal(component.source, "script-url");
+        assert.equal(component.confidence, "medium");
+        assert.equal(component.ecosystem, "npm");
+    }
+    assert.equal(byName.jquery.version, "3.5.1");
+    assert.equal(byName.lodash.version, "4.17.21");
+    assert.equal(byName.bootstrap.version, "4.6.0");
+    assert.equal(byName.moment.version, "2.29.4");
+    assert.equal(byName.handlebars.version, "4.7.7");
+    assert.equal(byName.vue.version, "2.6.14");
+    assert.equal(byName.react.version, "17.0.2");
+    assert.equal(byName.underscore.version, "1.13.6");
+});
+
+test("extractClientLibraryComponents понимает CDN-пути с версией в каталоге", () => {
+    const html = `
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+<script src="https://unpkg.com/react@17.0.2/umd/react.production.min.js"></script>
+<script src="https://cdn.example.test/npm/bootstrap@4.6.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.example.test/moment/2.29.4/moment.min.js"></script>
+`;
+    const components = extractClientLibraryComponents(html);
+    const byName = Object.fromEntries(
+        components.map((component) => [component.name, component])
+    );
+
+    assert.equal(byName.jquery?.version, "3.6.0");
+    assert.equal(byName.lodash?.version, "4.17.21");
+    assert.equal(byName.react?.version, "17.0.2");
+    assert.equal(byName.bootstrap?.version, "4.6.0");
+    assert.equal(byName.moment?.version, "2.29.4");
+});
+
+test("extractClientLibraryComponents не выдумывает версии", () => {
+    const html = `
+<script src="/static/app.js"></script>
+<script src="/static/chunk-abc123.js"></script>
+<script src="/static/jquery.min.js"></script>
+<script src="/static/lib.js?v=1.2.3"></script>
+<script src="/static/jquery-3.5.1.min.js.map"></script>
+<script src="/static/bootstrap.bundle.min.js"></script>
+<script src="/static/vue.min.js"></script>
+<script src="/static/react.production.min.js"></script>
+<link rel="preload" as="image" href="/jquery-3.5.1.min.js">
+<script src="/static/jquery-ui-1.13.2.min.js"></script>
+`;
+
+    assert.deepEqual(extractClientLibraryComponents(html, "https://x.test/"), []);
+});
+
+test("extractClientLibraryComponents дедуплицирует, сохраняет первую версию и понимает регистр", () => {
+    const html = `
+<script src="/a/jquery-3.5.1.min.js"></script>
+<script src="/b/jquery-3.5.1.min.js"></script>
+<script src="/c/jquery-3.4.1.min.js"></script>
+<script src="/d/JQuery-3.5.1.MIN.JS"></script>
+<script src="/e/lodash-4.17.js"></script>
+<script src="/f/bootstrap-4.6.0.bundle.js"></script>
+<script src="https://external.cdn.test/underscore/1.13.6/underscore-min.js"></script>
+`;
+    const components = extractClientLibraryComponents(html, "https://x.test/");
+    const byName = Object.fromEntries(
+        components.map((component) => [component.name, component])
+    );
+
+    assert.equal(components.length, 4);
+    assert.equal(byName.jquery.version, "3.5.1");
+    assert.equal(byName.lodash.version, "4.17");
+    assert.equal(byName.bootstrap.version, "4.6.0");
+    assert.equal(byName.underscore.version, "1.13.6");
+});
+
+test("buildInventory добавляет клиентские библиотеки до advisories и не запрашивает CDN", async () => {
+    const origin = "https://inventory.test";
+    const calls = [];
+    const html =
+        '<html><head>' +
+        '<script src="https://cdn.external.test/jquery-3.5.1.min.js"></script>' +
+        '<script src="/static/lodash-4.17.20.min.js"></script>' +
+        '</head><body>' +
+        '<script src="/static/app.js"></script>' +
+        '</body></html>';
+
+    const inventory = await buildInventory({
+        baseUrl: `${origin}/`,
+        fetchPage: async (url) => {
+            calls.push(url);
+            if (url === `${origin}/`) {
+                return { status: 200, headers: { server: "nginx/1.25.3" }, body: html };
+            }
+            return { status: 404, body: "not found" };
+        },
+        advisories: [
+            {
+                id: "GHSA-lodash-test",
+                summary: "lodash test issue",
+                database_specific: { severity: "HIGH" },
+                affected: [
+                    {
+                        package: { name: "lodash", ecosystem: "npm" },
+                        ranges: [
+                            {
+                                type: "SEMVER",
+                                events: [
+                                    { introduced: "4.0.0" },
+                                    { fixed: "4.17.21" },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+        ],
+        now: () => new Date("2026-02-01T00:00:00Z"),
+    });
+
+    assert.ok(calls.every((url) => url.startsWith(origin)));
+    const byName = Object.fromEntries(
+        inventory.components.map((component) => [component.name, component])
+    );
+    assert.equal(byName.jquery.version, "3.5.1");
+    assert.equal(byName.jquery.source, "script-url");
+    assert.equal(byName.jquery.ecosystem, "npm");
+    assert.equal(byName.lodash.version, "4.17.20");
+    assert.equal(countByName(inventory.components, "lodash"), 1);
+
+    assert.equal(inventory.advisories.length, 1);
+    assert.equal(inventory.advisories[0].advisoryId, "GHSA-lodash-test");
+    assert.equal(inventory.advisories[0].component.name, "lodash");
+    assert.equal(inventory.advisories[0].component.version, "4.17.20");
+    assert.equal(inventory.advisories[0].component.source, "script-url");
+
+    const findings = buildInventoryFindings(inventory);
+    assert.equal(findings.length, 1);
+    assert.ok(findings[0].evidence.includes("lodash 4.17.20"));
+    assert.ok(findings[0].evidence.includes("source: script-url"));
+});
+
+function countByName(components, name) {
+    return components.filter(
+        (component) => String(component.name).toLowerCase() === name
+    ).length;
+}
+
+test("matchAdvisories сопоставляет клиентские npm-компоненты по точной версии", () => {
+    const components = extractClientLibraryComponents(
+        '<script src="/js/jquery-3.5.1.min.js"></script>' +
+            '<script src="/js/vue-2.6.14.min.js"></script>'
+    );
+    const advisories = [
+        {
+            id: "CVE-jquery-test",
+            affected: [
+                {
+                    package: { name: "jquery", ecosystem: "npm" },
+                    ranges: [
+                        {
+                            type: "SEMVER",
+                            events: [
+                                { introduced: "3.0.0" },
+                                { fixed: "3.5.2" },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        },
+        {
+            id: "CVE-vue-test",
+            affected: [
+                {
+                    package: { name: "vue", ecosystem: "npm" },
+                    versions: ["2.6.14"],
+                },
+            ],
+        },
+    ];
+
+    const matches = matchAdvisories(components, advisories);
+    assert.deepEqual(
+        matches.map((match) => `${match.advisoryId}:${match.component.name}`),
+        ["CVE-jquery-test:jquery", "CVE-vue-test:vue"]
+    );
 });

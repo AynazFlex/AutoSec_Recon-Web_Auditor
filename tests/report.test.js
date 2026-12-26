@@ -1026,3 +1026,35 @@ test("renderReport показывает source OpenAPI и экранирует �
     assert.ok(!html.includes(xss));
     assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
 });
+
+test("renderReport показывает версии и source клиентских JS-библиотек с экранированием", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        tech: {
+            stats: { components: 2 },
+            components: [
+                {
+                    name: "jquery",
+                    version: "3.5.1",
+                    source: "script-url",
+                    confidence: "medium",
+                },
+                {
+                    name: 'lib<img src=x onerror="alert(1)">',
+                    version: '9.9.9<script>alert(1)</script>',
+                    source: "script-url",
+                    confidence: "medium",
+                },
+            ],
+        },
+    });
+
+    assert.ok(html.includes("jquery"));
+    assert.ok(html.includes("3.5.1"));
+    assert.ok(html.includes("script-url"));
+    assert.ok(!html.includes("<script>alert(1)</script>"));
+    assert.ok(!html.includes('<img src=x onerror="alert(1)">'));
+    assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert.ok(html.includes("lib&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
+});
