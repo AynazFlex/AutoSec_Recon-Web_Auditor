@@ -351,3 +351,272 @@ test("buildApiFindings: OpenAPI и GraphQL introspection", () => {
     assert.match(findings[1].id, /^api\.graphql-introspection\./);
     assert.ok(findings[0].evidence.includes("12 операций"));
 });
+
+test("discoverApi: spec-кандидаты из JS/краулера, source, дубли и source=path", async () => {
+    const requested = [];
+    const spec = (title) => ({
+        openapi: "3.0.3",
+        info: { title, version: "1.0" },
+        paths: { "/ping": { get: {} } },
+    });
+    const responses = new Map([
+        ["/openapi.json", { status: 200, body: JSON.stringify(spec("Fixed")) }],
+        ["/api/openapi.json", { status: 200, body: JSON.stringify(spec("FromJS")) }],
+        ["/swagger.json", { status: 200, body: JSON.stringify(spec("FromLink")) }],
+        ["/api/api-docs", { status: 200, body: JSON.stringify(spec("FromForm")) }],
+        ["/api/broken-openapi.json", { status: 200, body: "{broken" }],
+        ["/api/openapi", { status: 200, contentType: "application/yaml", body: "openapi: 3.0.0\npaths: {}\n" }],
+        ["/api/not-openapi.json", { status: 200, body: JSON.stringify({ hello: "world" }) }],
+    ]);
+
+    const inventory = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: ["/openapi.json"],
+        graphqlPaths: [],
+        commonPaths: [],
+        jsEndpoints: [
+            { url: "/api/openapi.json" },
+            { url: "/openapi.json" },
+            { url: "/api/broken-openapi.json" },
+            { url: "/api/openapi" },
+            { url: "/api/not-openapi.json" },
+            { url: "https://other.test/api/openapi.json" },
+            { url: "/api/v1/users/123" },
+        ],
+        crawl: {
+            links: [
+                { to: "/swagger.json" },
+                { to: "https://other.test/swagger.json" },
+                { to: "/about" },
+            ],
+            forms: [{ action: "/api/api-docs" }, { action: "/login" }],
+        },
+        respectRobots: false,
+        fetchPage: async (url, options = {}) => {
+            requested.push({ url, method: options.method || "GET" });
+            const parsed = new URL(url);
+            const response = responses.get(parsed.pathname);
+            if (response) {
+                return {
+                    status: response.status,
+                    contentType: response.contentType || "application/json",
+                    headers: {},
+                    body: response.body,
+                };
+            }
+            return { status: 404, contentType: "text/plain", headers: {}, body: "not found" };
+        },
+    });
+
+    const byUrl = Object.fromEntries(inventory.openapi.map((entry) => [entry.url, entry]));
+    assert.equal(inventory.openapi.length, 4);
+    assert.equal(byUrl["https://example.test/openapi.json"].source, "path");
+    assert.equal(byUrl["https://example.test/api/openapi.json"].source, "js");
+    assert.equal(byUrl["https://example.test/swagger.json"].source, "crawl-link");
+    assert.equal(byUrl["https://example.test/api/api-docs"].source, "crawl-form");
+    assert.equal(
+        requested.filter((entry) => entry.url === "https://example.test/openapi.json").length,
+        1,
+        "дубль spec URL не должен запрашиваться повторно"
+    );
+    assert.ok(
+        requested.every((entry) => !entry.url.includes("other.test")),
+        "внешние spec-URL не должны запрашиваться"
+    );
+    const findings = buildApiFindings(inventory);
+    assert.equal(findings.length, 4);
+    assert.ok(findings.every((finding) => /^api\.openapi\./.test(finding.id)));
+});
+
+test("discoverApi: robots disallow и лимит дополнительных spec-кандидатов", async () => {
+    const requested = [];
+    const manySpecs = {
+        openapi: "3.0.3",
+        info: { title: "Many", version: "1.0" },
+        paths: { "/ping": { get: {} } },
+    };
+    const jsEndpoints = Array.from({ length: 15 }, (_, index) => ({
+        url: `/api/openapi-${index}.json`,
+    }));
+
+    const skipped = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: [],
+        commonPaths: [],
+        jsEndpoints: [{ url: "/api/openapi.json" }],
+        crawl: { robots: { disallow: ["/api/openapi.json"] } },
+        respectRobots: true,
+        fetchPage: async (url, options = {}) => {
+            requested.push({ url, method: options.method || "GET" });
+            return { status: 200, contentType: "application/json", headers: {}, body: JSON.stringify(manySpecs) };
+        },
+    });
+    assert.equal(skipped.openapi.length, 0);
+    assert.ok(skipped.stats.skippedRobots >= 1);
+    assert.ok(requested.every((entry) => !entry.url.includes("/api/openapi.json")));
+
+    const limited = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: [],
+        commonPaths: [],
+        jsEndpoints,
+        respectRobots: false,
+        fetchPage: async (url, options = {}) => {
+            requested.push({ url, method: options.method || "GET" });
+            const parsed = new URL(url);
+            if (parsed.pathname.endsWith(".json")) {
+                return { status: 200, contentType: "application/json", headers: {}, body: JSON.stringify(manySpecs) };
+            }
+            return { status: 404, contentType: "text/plain", headers: {}, body: "no" };
+        },
+    });
+    assert.equal(limited.openapi.length, 10);
+    assert.ok(limited.openapi.every((entry) => entry.source === "js"));
+});
+
+test("parseOpenApiSpec: requestBody через $ref, example-ключи, циклы и глубина", () => {
+    const spec = {
+        openapi: "3.0.3",
+        info: { title: "Bodies", version: "1.0" },
+        components: {
+            schemas: {
+                Profile: {
+                    type: "object",
+                    properties: {
+                        bio: { type: "string" },
+                        contact: {
+                            type: "object",
+                            properties: {
+                                email: { type: "string" },
+                                deeper: {
+                                    type: "object",
+                                    properties: { tooDeep: { type: "string" } },
+                                },
+                            },
+                        },
+                    },
+                },
+                User: {
+                    type: "object",
+                    properties: {
+                        username: { type: "string" },
+                        profile: { $ref: "#/components/schemas/Profile" },
+                        node: { $ref: "#/components/schemas/Node" },
+                    },
+                    example: {
+                        username: "alice",
+                        password: "super-secret-example-value",
+                    },
+                },
+                Node: {
+                    type: "object",
+                    properties: {
+                        id: { type: "string" },
+                        child: { $ref: "#/components/schemas/Node" },
+                    },
+                },
+            },
+            requestBodies: {
+                CreateUser: {
+                    content: {
+                        "application/json": {
+                            schema: { $ref: "#/components/schemas/User" },
+                        },
+                    },
+                },
+            },
+        },
+        paths: {
+            "/users": {
+                post: {
+                    requestBody: { $ref: "#/components/requestBodies/CreateUser" },
+                },
+            },
+            "/empty": {
+                post: { requestBody: { content: {} } },
+            },
+        },
+    };
+
+    const parsed = parseOpenApiSpec(spec);
+    const users = parsed.paths.find((entry) => entry.path === "/users");
+    for (const name of ["username", "profile", "bio", "contact", "email", "node", "id", "child", "password"]) {
+        assert.ok(users.parameters.includes(name), `нет параметра ${name}`);
+    }
+    assert.ok(!users.parameters.includes("tooDeep"), "глубокая вложенность должна ограничиваться");
+    const serialized = JSON.stringify(parsed);
+    assert.ok(!serialized.includes("super-secret-example-value"));
+    assert.ok(!serialized.includes("alice"));
+    const empty = parsed.paths.find((entry) => entry.path === "/empty");
+    assert.deepEqual(empty.parameters, []);
+});
+
+test("parseOpenApiSpec: Swagger 2 body/formData и лимит полей schema", () => {
+    const properties = {};
+    for (let index = 0; index < 150; index += 1) {
+        properties[`field_${index}`] = { type: "string" };
+    }
+    const spec = {
+        swagger: "2.0",
+        info: { title: "Legacy", version: "1.0" },
+        definitions: {
+            Item: {
+                type: "object",
+                properties: {
+                    id: { type: "string" },
+                    name: { type: "string" },
+                    nested: { type: "object", properties: { code: { type: "string" } } },
+                },
+                example: { token: "secret-token-value" },
+            },
+            Wide: {
+                type: "object",
+                properties,
+            },
+        },
+        paths: {
+            "/upload": {
+                post: {
+                    parameters: [
+                        { name: "file", in: "formData", type: "file" },
+                        { name: "title", in: "formData", type: "string" },
+                        { name: "payload", in: "body", schema: { $ref: "#/definitions/Item" } },
+                    ],
+                },
+            },
+            "/example-only": {
+                post: {
+                    parameters: [
+                        {
+                            name: "q",
+                            in: "query",
+                            schema: { type: "object", example: "not-an-object" },
+                        },
+                    ],
+                },
+            },
+            "/wide": {
+                post: {
+                    parameters: [
+                        { name: "payload", in: "body", schema: { $ref: "#/definitions/Wide" } },
+                    ],
+                },
+            },
+        },
+    };
+
+    const parsed = parseOpenApiSpec(spec);
+    const upload = parsed.paths.find((entry) => entry.path === "/upload");
+    for (const name of ["file", "title", "payload", "id", "name", "nested", "code", "token"]) {
+        assert.ok(upload.parameters.includes(name), `нет параметра ${name}`);
+    }
+    const wide = parsed.paths.find((entry) => entry.path === "/wide");
+    assert.ok(wide.parameters.length <= 101, "число полей schema должно ограничиваться");
+    assert.ok(wide.parameters.length >= 50);
+    const serialized = JSON.stringify(parsed);
+    assert.ok(!serialized.includes("secret-token-value"));
+    const exampleOnly = parsed.paths.find((entry) => entry.path === "/example-only");
+    assert.deepEqual(exampleOnly.parameters, ["q"]);
+});

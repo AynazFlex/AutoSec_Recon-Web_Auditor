@@ -998,3 +998,31 @@ test("renderReport показывает маскированные jsSecrets н�
     assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
     assert.ok(!html.includes("undefined"));
 });
+
+
+test("renderReport показывает source OpenAPI и экранирует его", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        api: {
+            stats: { specsFound: 1, graphqlFound: 0, graphqlIntrospection: 0, endpointsProbed: 0 },
+            openapi: [
+                {
+                    url: "https://example.com/api/openapi.json",
+                    title: "Demo",
+                    version: "1.0",
+                    specVersion: "3.0.3",
+                    stats: { paths: 1, operations: 2 },
+                    securitySchemes: [],
+                    source: xss,
+                },
+            ],
+            graphql: [],
+            endpoints: [],
+        },
+    });
+    assert.ok(html.includes("ИСТОЧНИК"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
