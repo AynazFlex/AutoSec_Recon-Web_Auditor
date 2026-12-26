@@ -52,6 +52,7 @@ import {
 } from "./lib/diff.js";
 import { redactUrl } from "./lib/evidence.js";
 import { detectCms } from "./lib/cms.js";
+import { buildFfufArgs, parseFfufJson } from "./lib/ffuf.js";
 import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
@@ -542,30 +543,20 @@ async function fuzzWebFiles(baseUrl) {
     }
 
     const jsonResult = path.join(RUN_DIR, "ffuf_out.json");
-    const ffufArgs = [
-        "-u",
-        `${baseUrl}/FUZZ`,
-        "-w",
-        wordlistPath,
-        "-t",
-        String(config.ffuf.threads),
-        "-rate",
-        String(config.ffuf.rate),
-        "-timeout",
-        String(config.ffuf.timeoutSeconds),
-        "-mc",
-        "200,204,301,302,401,403",
-        ...buildFfufAuthArgs(ACTIVE_AUTH, {
+    const ffufArgs = buildFfufArgs({
+        url: `${baseUrl}/FUZZ`,
+        wordlist: wordlistPath,
+        threads: config.ffuf.threads,
+        rate: config.ffuf.rate,
+        timeoutSeconds: config.ffuf.timeoutSeconds,
+        extensions: config.ffuf.extensions,
+        authArgs: buildFfufAuthArgs(ACTIVE_AUTH, {
             tlsMode: AUTH_TLS_MODE,
             url: baseUrl,
             allowInsecureHttp: ALLOW_INSECURE_AUTH_HTTP,
         }),
-        "-o",
-        jsonResult,
-        "-of",
-        "json",
-        "-s",
-    ];
+        outputPath: jsonResult,
+    });
 
     const result = await runTool("ffuf", ffufArgs, "FFUF Web Fuzzing", {
         logStream,
@@ -576,18 +567,23 @@ async function fuzzWebFiles(baseUrl) {
 
     if (fs.existsSync(jsonResult)) {
         try {
-            const ffData = JSON.parse(fs.readFileSync(jsonResult, "utf-8"));
-            if (Array.isArray(ffData.results)) {
-                scanSummary.fuzzResults = ffData.results.map((entry) => ({
-                    url: entry.url,
-                    status: entry.status,
-                    length: entry.length,
-                    redirectLocation: entry.redirectlocation || "",
-                    contentType: entry["content-type"] || "",
-                }));
+            const rawData = fs.readFileSync(jsonResult, "utf-8");
+            let ffData;
+            try {
+                ffData = JSON.parse(rawData);
+            } catch (err) {
+                logLine(`[ffuf] Не удалось разобрать JSON: ${err.message}`);
+            }
+            if (ffData !== undefined) {
+                if (!Array.isArray(ffData?.results)) {
+                    logLine("[ffuf] В JSON отсутствует массив results");
+                }
+                scanSummary.fuzzResults = parseFfufJson(ffData, {
+                    maxResults: config.ffuf.maxResults,
+                });
             }
         } catch (err) {
-            logLine(`[ffuf] Не удалось разобрать JSON: ${err.message}`);
+            logLine(`[ffuf] Не удалось прочитать JSON: ${err.message}`);
         }
     }
 

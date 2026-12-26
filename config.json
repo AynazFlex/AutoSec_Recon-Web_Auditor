@@ -28,7 +28,9 @@
     "threads": 20,
     "rate": 50,
     "timeoutSeconds": 10,
-    "wordlist": "wordlists/common.txt"
+    "wordlist": "wordlists/common.txt",
+    "extensions": [],
+    "maxResults": 500
   },
   "js": {
     "maxScripts": 30,

@@ -380,6 +380,32 @@ test("notify выключен по умолчанию и настраивает�
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("ffuf.extensions и maxResults по умолчанию безопасны и нормализуются из config.json", () => {
+    const defaults = loadConfig(missingConfig);
+    assert.deepEqual(defaults.ffuf.extensions, []);
+    assert.equal(defaults.ffuf.maxResults, 500);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-ffuf-"));
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+            ffuf: {
+                extensions: [".PHP", "bak", "php", "bad/ext", ""],
+                maxResults: 100000,
+            },
+        }),
+        "utf-8"
+    );
+
+    const config = loadConfig({ config: configPath });
+    assert.deepEqual(config.ffuf.extensions, ["php", "bak"]);
+    assert.equal(config.ffuf.maxResults, 5000);
+    assert.equal(config.ffuf.rate, DEFAULT_CONFIG.ffuf.rate);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("resolveWordlistPath учитывает базовую директорию", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "autosec-base-"));
     fs.mkdirSync(path.join(base, "wordlists"));
