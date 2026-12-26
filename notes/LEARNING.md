@@ -1,5 +1,43 @@
 # Учебные заметки
 
+## 2026-12-26 — XML Nmap разбирался вручную и терял hostnames/CPE/сервисы
+
+### Ручной сценарий
+
+1. Запустить `node scanner.js example.com` с включённым nmap (без TUN/VPN).
+2. Открыть `summary.json` (`openPorts`, `nmapHosts`) и `report.html` (таблица портов), а также `scan_*_metasploit.rc`.
+
+### Наблюдаемый признак
+
+`openPorts` содержал только `ip/port/service/product/version`: hostnames хоста, CPE, tunnel/method/extraInfo из XML терялись. В таблице отчёта не было видно имён хостов и CPE, а логика разбора XML была встроена в `scanner.js` и не покрывалась unit-тестами.
+
+### Почему это баг
+
+XML Nmap содержит несколько `<address>`, список `<hostname>`, несколько `<cpe>` и атрибуты сервиса `tunnel`/`method`/`extrainfo`. Ручной разбор выбирал один адрес и игнорировал остальные поля, поэтому корреляция портов с доменными именами и CVE-контекст по CPE были неполными; ошибки в разборе могли ломать генерацию `.rc` и `summary.json`.
+
+### Что делает сканер
+
+- `lib/nmap.js`, `parseNmapXml(xml, { maxHosts = 500, maxPorts = 5000 })`:
+  - нормализует одиночные и массивные `host`/`port`/`hostname`/`cpe` (xml2js `explicitArray: false`);
+  - выбирает IPv4-адрес хоста, если его нет — первый доступный адрес;
+  - берёт только открытые порты (`state === "open"`), для сервиса сохраняет `name/product/version/extrainfo/tunnel/method` и массив CPE; хосты без открытых портов в `hosts` не попадают;
+  - возвращает `{ hosts: [{ ip, hostnames, ports: [{ port, state, service, product, version, extraInfo, tunnel, method, cpe }] }], openPorts: [{ ip, port, service, product, version, hostnames, cpe, tunnel }] }`; на пустом/битом XML — пустые структуры без исключения; лимиты обрезают хосты и открытые порты.
+- `buildMetasploitCommands(hosts, { xmlPath, targetDomain })` вынесен из scanner.js: сохраняет прежний формат `.rc` (`db_status`, `db_import`, `hosts`, `services`, `search name:... type:exploit`), `product/version` санитизируются через `safeForRc`, путь и домен очищаются от кавычек/переводов строк.
+- `scanner.js` использует общий парсер, заполняет `scanSummary.nmapHosts` и `openPorts` с новыми полями `hostnames/cpe/tunnel`; TUN/VPN guard, `evaluateOpenPorts` и обработка отсутствующего/пустого XML сохранены.
+- `lib/report.js` при наличии `hostnames`/`cpe` добавляет в таблицу портов колонки `HOSTNAMES`/`CPE` с экранированием; старые `openPorts` без новых полей рендерятся как раньше.
+
+### Чего не делает
+
+- Не меняет список портов/аргументы nmap и не добавляет сетевых запросов.
+- Не меняет TUN/VPN guard (`lib/nmap-guard.js`) и `evaluateOpenPorts`.
+- Не сохраняет сырой XML в `summary.json` и не добавляет новых полей в находки.
+
+### Что осталось непонятным / на заметку
+
+- `cpe` — массив строк (в XML `<cpe>` может повторяться); старая логика пропускала открытый порт без `<service>`, новая сохраняет его с `service: "unknown"`, `product: "Unknown"` (такие порты не дают `search`-команду в `.rc`).
+- Если у хоста нет IPv4, берётся первый доступный адрес (например, IPv6); при отсутствии адресов хост пропускается.
+- `maxHosts` считает только хосты с открытыми портами, а `maxPorts` — общее число открытых портов по всем хостам.
+
 ## 2026-12-26 — краулер видел только `<a>`/`<area>` и не учитывал `<base href>`
 
 ### Ручной сценарий

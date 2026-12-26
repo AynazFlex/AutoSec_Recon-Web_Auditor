@@ -1,13 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns/promises";
-import xml2js from "xml2js";
 import {
     findMissingTools,
     printMissingTools,
     runTool,
     mapLimit,
-    safeForRc,
     normalizeDomain,
     createLogStream,
     addFinding,
@@ -33,6 +31,7 @@ import {
 } from "./lib/dns-audit.js";
 import { resolveTakeover, buildTakeoverFinding } from "./lib/takeover.js";
 import { parseHttpxOutput } from "./lib/httpx.js";
+import { parseNmapXml, buildMetasploitCommands } from "./lib/nmap.js";
 
 const { values, positionals } = parseCli(process.argv.slice(2));
 
@@ -76,6 +75,7 @@ const scanSummary = {
     liveHosts: [],
     hosts: [],
     openPorts: [],
+    nmapHosts: [],
     securityHeaders: [],
     fuzzResults: [],
     cms: "Не определено",
@@ -253,68 +253,20 @@ async function generateMetasploitScript(xmlPath) {
 
     try {
         const xmlData = fs.readFileSync(xmlPath, "utf-8");
-        const parser = new xml2js.Parser({ explicitArray: false });
-        const result = await parser.parseStringPromise(xmlData);
+        const parsed = await parseNmapXml(xmlData);
+        scanSummary.nmapHosts = parsed.hosts;
+        scanSummary.openPorts.push(...parsed.openPorts);
 
-        let hosts = result?.nmaprun?.host;
-        if (!hosts) return;
-        if (!Array.isArray(hosts)) hosts = [hosts];
+        if (parsed.hosts.length === 0) return;
 
         const absoluteXmlPath = fs.realpathSync(xmlPath);
-        const rcCommands = [
-            `# Автоматический скрипт импорта для ${TARGET_DOMAIN}`,
-            `db_status`,
-            `db_import "${absoluteXmlPath.replace(/"/g, "")}"`,
-            `hosts`,
-            `services`,
-        ];
-
-        for (const host of hosts) {
-            let ip = "Unknown IP";
-            if (host.address) {
-                ip = Array.isArray(host.address)
-                    ? host.address.find((entry) => entry?.$?.addrtype === "ipv4")?.$?.addr ||
-                      host.address[0]?.$?.addr ||
-                      "Unknown IP"
-                    : host.address?.$?.addr || "Unknown IP";
-            }
-
-            let portList = host?.ports?.port;
-            if (!portList) continue;
-            if (!Array.isArray(portList)) portList = [portList];
-
-            for (const portInfo of portList) {
-                const portId = portInfo?.$?.portid;
-                const state = portInfo?.state?.$?.state;
-                const service = portInfo?.service?.$;
-
-                if (state !== "open" || !service) continue;
-
-                const product = service.product || service.name || "Unknown";
-                const version = service.version || "";
-
-                scanSummary.openPorts.push({
-                    ip,
-                    port: portId,
-                    service: service.name || "unknown",
-                    product,
-                    version,
-                });
-
-                const safeProduct = safeForRc(product.split(" ")[0]);
-                const safeVersion = safeForRc(version);
-
-                if (safeProduct && safeProduct !== "Unknown") {
-                    const searchTerm = safeVersion
-                        ? `${safeProduct} ${safeVersion}`
-                        : safeProduct;
-                    rcCommands.push(`search name:${searchTerm} type:exploit`);
-                }
-            }
-        }
+        const rcCommands = buildMetasploitCommands(parsed.hosts, {
+            xmlPath: absoluteXmlPath,
+            targetDomain: TARGET_DOMAIN,
+        });
 
         const rcPath = `${OUTPUT_PREFIX}_metasploit.rc`;
-        fs.writeFileSync(rcPath, rcCommands.join("\n"), "utf-8");
+        fs.writeFileSync(rcPath, rcCommands, "utf-8");
     } catch (err) {
         console.error(`[-] Ошибка генерации MSF: ${err.message}`);
     }

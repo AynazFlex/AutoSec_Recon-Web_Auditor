@@ -1058,3 +1058,52 @@ test("renderReport показывает версии и source клиентск�
     assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
     assert.ok(html.includes("lib&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
 });
+
+test("renderReport показывает hostnames и CPE портов с экранированием", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        openPorts: [
+            {
+                ip: "192.0.2.10",
+                port: "443",
+                service: "https",
+                product: "nginx",
+                version: "1.25.1",
+                hostnames: ["web.example.test", xss],
+                cpe: ["cpe:/a:nginx:nginx:1.25.1", xss],
+                tunnel: "ssl",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("HOSTNAMES"));
+    assert.ok(html.includes("CPE"));
+    assert.ok(html.includes("web.example.test"));
+    assert.ok(html.includes("cpe:/a:nginx:nginx:1.25.1"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport старый openPorts без hostnames/CPE рендерится как раньше", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        openPorts: [
+            {
+                ip: "192.0.2.10",
+                port: "80",
+                service: "http",
+                product: "nginx",
+                version: "1.25.1",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("Открытые сетевые порты (Nmap)"));
+    assert.ok(html.includes("192.0.2.10"));
+    assert.ok(html.includes("nginx"));
+    assert.ok(!html.includes("HOSTNAMES"));
+    assert.ok(!html.includes("<th>CPE</th>"));
+});
