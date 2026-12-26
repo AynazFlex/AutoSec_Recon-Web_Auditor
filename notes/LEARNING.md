@@ -1,5 +1,43 @@
 # Учебные заметки
 
+## 2026-12-26 — определение CMS смотрело только на три HTML-подстроки
+
+### Ручной сценарий
+
+1. Запустить `node web_scanner.js example.com` по сайту на WordPress/Drupal/Joomla/Shopify/Nuxt/Tilda, где CMS видна по `meta generator`, cookie или заголовкам, а не по `/_next/`/`/wp-content/`/`/bitrix/` в HTML.
+2. Открыть `summary.json` (`cms`, `cmsDetails`) и `report.html`.
+
+### Наблюдаемый признак
+
+`detectCMS` в `web_scanner.js` делал `html.includes` только для `/_next/`/`turbopack`, `/wp-content/`, `/bitrix/`; WordPress с `meta generator` или `X-Powered-By`, Drupal с `X-Drupal-Cache`, Joomla/Shopify/Nuxt/Tilda не определялись, а объяснения выбора и уверенности не сохранялось.
+
+### Почему это баг
+
+CMS-маркеры часто находятся в заголовках/cookie/meta, а не только в путях HTML. Потеря этих признаков искажает `summary.cms` и лишает отчёт контекста для ручной проверки; при этом нельзя угадывать CMS по общему HTML (React/ASP.NET и т.п.).
+
+### Что делает сканер
+
+- `lib/cms.js`, `detectCms({ html, headers, cookies })` → `{ primary, detected: [{ name, confidence, source }] }`:
+  - HTML-маркеры: Next.js `/_next/`, `__NEXT_DATA__`, `turbopack`; WordPress `wp-content`/`wp-includes`; 1C-Bitrix `/bitrix/`; Drupal `sites/default/files`; Joomla `/media/jui/`; Shopify `cdn.shopify.com`; Nuxt `/_nuxt/`, `__NUXT__`; Tilda `tildacdn.com`/`data-tilda-*`/`tilda.ws`/`tilda.cc`/`tilda-form|open|module`/`t-records`;
+  - заголовки в любом регистре: `X-Powered-By` (WordPress/1C-Bitrix), `X-Drupal-Cache`, `X-Shopify-Stage`; значения-массивы объединяются;
+  - `meta generator` для WordPress/1C-Bitrix/Drupal/Joomla/Tilda;
+  - cookie `wordpress_*` / `_shopify_*` (включая `Set-Cookie` из заголовков);
+  - приоритет фиксирован: Next.js → WordPress → 1C-Bitrix → Drupal → Joomla → Shopify → Nuxt → Tilda; для каждой CMS выбирается лучший `confidence` (`high`/`medium`) и его `source` (`html`/`meta`/`header`/`cookie`); без явных маркеров — `Custom / Static HTML` и `detected: []`;
+  - мусорные/нестроковые поля и битые HTML-сущности не бросают исключений.
+- `web_scanner.js`: `detectCMS(baseUrl)` использует `detectCms`, сохраняет `summary.cms` строкой и добавляет `summary.cmsDetails`; `summary.server` по-прежнему берётся из `response.headers.server`; новых запросов и полей конфигурации нет.
+- `lib/report.js`: при наличии `cmsDetails` в заголовке отчёта показывается строка `CMS-признаки` со списком `name (source, confidence)` через `escapeHtml`; без поля отчёт выглядит как раньше.
+
+### Чего не делает
+
+- Не делает сетевых запросов, не парсит JS-бандлы и не доказывает CMS — это пассивная эвристика для приоритизации ручной проверки.
+- Не добавляет находки в `findings` и не меняет счётчики severity/экспорт/SARIF.
+- Не детектирует CMS по общим признакам вроде React/ASP.NET/WordPress-подобных классов без явных маркеров.
+
+### Что осталось непонятным / на заметку
+
+- При нескольких CMS в `detected` попадают все найденные по приоритету, но `primary` — первая по фиксированному списку, даже если у другой CMS confidence выше; это осознанный детерминированный выбор.
+- Для одной CMS сохраняется только лучший источник/confidence (например, HTML с `high` важнее `turbopack` с `medium`), а не список всех совпавших маркеров.
+
 ## 2026-12-26 — XML Nmap разбирался вручную и терял hostnames/CPE/сервисы
 
 ### Ручной сценарий

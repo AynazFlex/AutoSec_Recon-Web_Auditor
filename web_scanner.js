@@ -51,6 +51,7 @@ import {
     resolveRunDir,
 } from "./lib/diff.js";
 import { redactUrl } from "./lib/evidence.js";
+import { detectCms } from "./lib/cms.js";
 import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
@@ -103,6 +104,7 @@ let scanSummary = {
     securityHeaders: [],
     fuzzResults: [],
     cms: "Не определено",
+    cmsDetails: [],
     server: "Не определено",
     jsSecrets: [],
     jsEndpoints: [],
@@ -728,17 +730,14 @@ async function detectCMS(baseUrl) {
 
     try {
         const response = await httpClient.get(baseUrl);
-        const html = String(response.data || "").toLowerCase();
-
-        if (html.includes("/_next/") || html.includes("turbopack")) {
-            scanSummary.cms = "Next.js (React)";
-        } else if (html.includes("/wp-content/")) {
-            scanSummary.cms = "WordPress";
-        } else if (html.includes("/bitrix/")) {
-            scanSummary.cms = "1C-Bitrix";
-        } else {
-            scanSummary.cms = "Custom / Static HTML";
-        }
+        const headers = response.headers || {};
+        const result = detectCms({
+            html: String(response.data ?? ""),
+            headers,
+            cookies: headers["set-cookie"] ?? headers.cookie ?? "",
+        });
+        scanSummary.cms = result.primary;
+        scanSummary.cmsDetails = result.detected;
 
         if (response.headers.server) {
             scanSummary.server = response.headers.server;

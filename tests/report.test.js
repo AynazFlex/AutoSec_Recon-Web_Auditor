@@ -1107,3 +1107,44 @@ test("renderReport старый openPorts без hostnames/CPE рендерит�
     assert.ok(!html.includes("HOSTNAMES"));
     assert.ok(!html.includes("<th>CPE</th>"));
 });
+
+test("renderReport показывает cmsDetails с уверенностью и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        cms: "WordPress",
+        server: "nginx",
+        cmsDetails: [
+            {
+                name: xss,
+                confidence: xss,
+                source: xss,
+            },
+            {
+                name: "Shopify",
+                confidence: "high",
+                source: "header",
+            },
+        ],
+    });
+
+    assert.ok(html.includes("Shopify"));
+    assert.ok(html.includes("high"));
+    assert.ok(html.includes("header"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport старый summary без cmsDetails не ломается", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        cms: "WordPress",
+        server: "nginx",
+    });
+
+    assert.ok(html.includes("WordPress"));
+    assert.ok(html.includes("nginx"));
+    assert.ok(!html.includes("undefined"));
+});
