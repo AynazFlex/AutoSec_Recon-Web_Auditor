@@ -511,7 +511,11 @@ npm run lab:down -- -v    # остановить и удалить данные
 (Juice Shop, HTTPS/HSTS, DVWA XSS/SQLi), сам логинится в DVWA и проверяет
 находки в `checks.json`/`summary.findings`. Офлайн-вариант E2E без Docker
 входит в `npm test`; live-runner поддерживает `--scenario`, `--json`,
-`--keep` и `--list`.
+`--keep` и `--list`. Сценарий `offline-recon` в `tests/lab/e2e.test.js`
+прогоняет без Docker краулер, JS-endpoint'ы, OpenAPI/GraphQL discovery,
+инвентарь технологий и единый `inventory.json` на loopback-фикстуре и
+проверяет находки `api.openapi.*`/`api.graphql-introspection.*`; запуск —
+`node --test tests/lab/e2e.test.js`.
 
 После старта сканируйте стенд через `SCAN_BASE_URL`, не меняя домен в папке
 результатов:

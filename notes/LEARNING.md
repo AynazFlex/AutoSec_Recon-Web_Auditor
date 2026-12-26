@@ -1,5 +1,39 @@
 # Учебные заметки
 
+## 2026-12-26 — офлайн E2E проверял только проверки, а не crawl/JS/API/inventory
+
+### Ручной сценарий
+
+1. Запустить `node web_scanner.js fixture.local` против локального стенда, где есть OpenAPI, GraphQL introspection, JS-скрипт с `fetch("/api/v1/users")` и заголовок `X-Powered-By: Express`.
+2. До R14 офлайн-фикстура `tests/lab/fixture-server.js` не отдавала эти маршруты, а `tests/lab/e2e.test.js` запускал сканер с `api: false`, `inventory: false`, поэтому проверял только пассивные/активные проверки уязвимостей.
+
+### Наблюдаемый признак
+
+Не было офлайн-теста, который одним прогоном подтверждает этапы разведки: краулер не видел JS-скрипт и API-ссылку, `discoverApi` не находил OpenAPI/GraphQL, `summary.tech` оставался без компонентов, а `api.json` и `inventory.json` не проверялись в E2E.
+
+### Почему это баг
+
+Единичные unit-тесты покрывали парсеры, но не связку `web_scanner.js`: краулер → JS-endpoint'ы → API discovery → инвентарь технологий → `writeUnifiedInventory`. Без интеграционной фикстуры регрессия в оркестрации этапов или в проверке `runScenario` (`crawl`/`api`/`inventory: true`) могла пройти незамеченной, особенно без Docker.
+
+### Что делает сканер
+
+- `tests/lab/fixture-server.js`: добавляет на loopback-сервер `/openapi.json` (OpenAPI 3 с `paths`/`parameters`/`requestBody`), `/graphql` (JSON с `data.__schema` только для GET с `query`), `/assets/app.js` (с `fetch("/api/v1/users")` и `sourceMappingURL`) и `/assets/app.js.map`, `/api/v1/users` (JSON на GET, `Allow` на OPTIONS), `X-Powered-By: Express` и `<script src="/assets/app.js">` на `/`. Прежние `/search`, `/item`, `/robots.txt` сохранены.
+- `tests/lab/e2e.test.js`: добавляет offline-тест `offline-recon`; запускает `runScenario` с runtime `baseUrl` на ephemeral-порт, `crawl/api/inventory: true`, `active: false` и `checks: ["http.security-txt"]`.
+- Проверки теста: `summary.crawl.stats.pagesFetched >= 1`, `summary.api.stats.specsFound >= 1`, `graphqlFound/graphqlIntrospection >= 1`, Express в `summary.tech`, `api.openapi.*`/`api.graphql-introspection.*` в `summary.findings`, созданные `api.json`/`inventory.json`, а также источники и технологии в inventory.
+- `tests/lab/e2e-runner.js`: изменений не потребовалось — `runScenario` уже принимает runtime `baseUrl` и не добавляет `--no-api`/`--no-inventory`/`--no-crawl` при `true`.
+
+### Чего не делает
+
+- Не поднимает Docker и не выполняет запросы во внешнюю сеть: сервер слушает только `127.0.0.1`, сканер идёт только на его ephemeral-порт.
+- Не меняет `lab/e2e-scenarios.json`, CLI-флаги, активные проверки и существующие маршруты фикстуры.
+- Не добавляет новых зависимостей или принудительных `--active` проверок: `http.security-txt` пассивная.
+
+### Что осталось непонятным / на заметку
+
+- `offline-recon` проверяет именно разведочный конвейер без Docker; live-сценарии DVWA/Juice Shop/crAPI по-прежнему запускаются через `npm run lab:e2e`.
+- `runScenario.files` не перечисляет `api.json`/`inventory.json`; тест проверяет их наличие через `fs.existsSync` в `runDir`, не расширяя контракт runner'а.
+- Чтобы новые технологии попадали в `summary.tech`, фикстура явно отдаёт `X-Powered-By: Express`, а не полагается на эвристический HTML-маркер.
+
 ## 2026-12-26 — FFUF не перебирал расширения, а его JSON разбирался inline с потерей полей
 
 ### Ручной сценарий

@@ -256,3 +256,124 @@ test(
         }
     }
 );
+
+test(
+    "offline-recon: crawl, JS, API discovery и inventory работают без Docker",
+    { timeout: 120000 },
+    async () => {
+        const server = createVulnerableFixtureServer();
+        const port = await listen(server);
+        const workspace = fs.mkdtempSync(
+            path.join(os.tmpdir(), "autosec-e2e-recon-")
+        );
+
+        try {
+            const scenario = {
+                name: "offline-recon",
+                target: "fixture",
+                profile: "core",
+                domain: "fixture.local",
+                baseUrl: `http://127.0.0.1:${port}/`,
+                active: false,
+                crawl: true,
+                crawlPages: 5,
+                api: true,
+                inventory: true,
+                checks: ["http.security-txt"],
+            };
+
+            const result = await runScenario(scenario, { workspace });
+            assert.equal(result.timedOut, false);
+            assert.equal(result.code, 0, result.stderr);
+            assert.ok(result.runDir, "каталог прогона создан");
+            assert.ok(result.summary, "summary.json создан");
+
+            const summary = result.summary;
+            assert.ok(
+                summary.crawl?.stats?.pagesFetched >= 1,
+                "краулер посетил страницы"
+            );
+            assert.ok(
+                summary.jsEndpoints?.some(
+                    (endpoint) => endpoint.url === "/api/v1/users"
+                ),
+                "fetch из app.js извлечён в jsEndpoints"
+            );
+            assert.ok(
+                summary.api?.stats?.specsFound >= 1,
+                "OpenAPI-спека найдена"
+            );
+            assert.ok(
+                summary.api?.stats?.graphqlFound >= 1,
+                "GraphQL endpoint найден"
+            );
+            assert.ok(
+                summary.api?.stats?.graphqlIntrospection >= 1,
+                "GraphQL introspection подтверждена"
+            );
+            assert.ok(
+                summary.tech?.components?.some(
+                    (component) => component.name === "Express"
+                ),
+                "инвентарь технологий определил Express"
+            );
+
+            const findingIds = (summary.findings || []).map(
+                (finding) => finding.id
+            );
+            assert.ok(
+                findingIds.some((id) => id.startsWith("api.openapi.")),
+                "находка api.openapi.* в summary.findings"
+            );
+            assert.ok(
+                findingIds.some((id) =>
+                    id.startsWith("api.graphql-introspection.")
+                ),
+                "находка api.graphql-introspection.* в summary.findings"
+            );
+
+            assert.equal(summary.checks?.active, false);
+            const checkResults = summary.checks?.results || [];
+            assert.equal(checkResults.length, 1);
+            assert.equal(checkResults[0].id, "http.security-txt");
+            assert.equal(checkResults[0].status, "completed");
+
+            const apiPath = path.join(result.runDir, "api.json");
+            const inventoryPath = path.join(result.runDir, "inventory.json");
+            assert.ok(fs.existsSync(apiPath), "api.json создан");
+            assert.ok(fs.existsSync(inventoryPath), "inventory.json создан");
+
+            const apiJson = JSON.parse(fs.readFileSync(apiPath, "utf-8"));
+            assert.ok(apiJson.stats.specsFound >= 1);
+            assert.ok(apiJson.stats.graphqlIntrospection >= 1);
+            const spec = apiJson.openapi.find((entry) =>
+                entry.url.endsWith("/openapi.json")
+            );
+            assert.ok(spec, "OpenAPI-спека из /openapi.json в api.json");
+            assert.ok(
+                spec.paths.some(
+                    (entry) =>
+                        entry.path === "/api/v1/users" &&
+                        entry.parameters.includes("limit")
+                ),
+                "параметры/пути OpenAPI разобраны"
+            );
+
+            const inventory = JSON.parse(
+                fs.readFileSync(inventoryPath, "utf-8")
+            );
+            assert.equal(inventory.sources.crawl, true);
+            assert.equal(inventory.sources.api, true);
+            assert.equal(inventory.sources.jsEndpoints, true);
+            assert.ok(inventory.stats.technologies >= 1);
+            assert.ok(
+                inventory.technologies.components.some(
+                    (component) => component.name === "Express"
+                )
+            );
+        } finally {
+            await close(server);
+            fs.rmSync(workspace, { recursive: true, force: true });
+        }
+    }
+);

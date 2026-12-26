@@ -172,7 +172,19 @@ npm run lab:e2e -- --list                # список сценариев
 
 Офлайн-версия E2E входит в `npm test`: `tests/lab/e2e.test.js` поднимает
 локальную фикстуру и полным прогоном сканера проверяет CSP, cookie-флаги,
-reflected XSS и error-based SQLi без Docker.
+reflected XSS и error-based SQLi без Docker. Сценарий `offline-recon` там же
+запускает полную разведку без Docker (`crawl`/JS/API/`inventory`) против
+loopback-маршрутов `/openapi.json`, `/graphql`, `/assets/app.js` и
+`/api/v1/users`: проверяются `summary.api.stats.specsFound`,
+`graphqlIntrospection`, `summary.crawl.stats.pagesFetched`, компоненты
+`summary.tech`, находки `api.openapi.*`/`api.graphql-introspection.*` и
+созданные `api.json`/`inventory.json`. Запуск одного файла:
+
+```bash
+node --test tests/lab/e2e.test.js
+```
+
+Все запросы идут только на `127.0.0.1`; Docker и внешняя сеть не используются.
 
 ## Что проверяет smoke
 
@@ -210,6 +222,6 @@ reflected XSS и error-based SQLi без Docker.
 - `lab/e2e-scenarios.json` — сценарии, проверки и ожидаемые находки.
 - `scripts/lab-smoke.js` — health-check (`npm run lab:smoke`).
 - `tests/lab/e2e-runner.js` — live-runner E2E (`npm run lab:e2e`).
-- `tests/lab/fixture-server.js` — офлайн-фикстура для тестов без Docker.
+- `tests/lab/fixture-server.js` — офлайн-фикстура для тестов без Docker (страницы, формы, XSS/SQLi, OpenAPI/GraphQL, JS-скрипт и API-маршруты).
 - `tests/lab.test.js` — статические проверки compose/манифеста и тесты smoke.
 - `tests/lab/e2e.test.js` — офлайн-E2E и проверки сценариев.
