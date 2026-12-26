@@ -915,3 +915,55 @@ test("renderReport старый tlsHosts без weakProtocols рендеритс
     assert.ok(!html.includes("Weak:"));
     assert.ok(!html.includes("undefined"));
 });
+
+
+test("renderReport показывает SAN-кандидатов certSubdomains и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        tlsHosts: [
+            {
+                host: "old.example.com",
+                valid: true,
+                issuer: "LE",
+                protocol: "TLSv1.3",
+                validTo: "2027-01-01T00:00:00.000Z",
+                daysRemaining: 90,
+                subject: "old.example.com",
+            },
+        ],
+        certSubdomains: ["a.example.com", xss],
+    });
+
+    assert.ok(html.includes("SAN"));
+    assert.ok(html.includes("a.example.com"));
+    assert.ok(html.includes("<li>a.example.com</li>"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport без certSubdomains и старый tlsHosts без san не ломается", () => {
+    for (const certSubdomains of [undefined, [], null]) {
+        const html = renderReport({
+            domain: "example.com",
+            findings: [],
+            ...(certSubdomains === undefined ? {} : { certSubdomains }),
+            tlsHosts: [
+                {
+                    host: "old.example.com",
+                    valid: true,
+                    issuer: "LE",
+                    protocol: "TLSv1.3",
+                    validTo: "2027-01-01T00:00:00.000Z",
+                    daysRemaining: 90,
+                    subject: "old.example.com",
+                },
+            ],
+        });
+        assert.ok(html.includes("old.example.com"));
+        assert.ok(!html.includes("SAN-кандидаты"));
+        assert.ok(!html.includes("undefined"));
+        assert.ok(!html.includes("[object Object]"));
+    }
+});

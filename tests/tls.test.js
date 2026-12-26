@@ -6,6 +6,8 @@ import {
     classifyTlsError,
     buildTlsFindings,
     probeWeakProtocols,
+    parseSubjectAltNames,
+    collectCertSubdomains,
 } from "../lib/tls.js";
 import { createScope } from "../lib/scope.js";
 
@@ -293,4 +295,94 @@ test("probeWeakProtocols: синхронная ошибка connect/невали
 
     const empty = await probeWeakProtocols("", { timeout: 50 });
     assert.deepEqual(empty.supported, []);
+});
+
+
+test("parseSubjectAltNames: DNS-имена, wildcard сохраняется, IP/email отбрасываются", () => {
+    assert.deepEqual(
+        parseSubjectAltNames(
+            "DNS:A.Example.com, DNS:*.example.com, IP Address:127.0.0.1, email:admin@example.com"
+        ),
+        ["a.example.com", "*.example.com"]
+    );
+});
+
+test("parseSubjectAltNames: отсутствующий/пустой SAN и только IP/email → пустой список", () => {
+    for (const input of [
+        undefined,
+        null,
+        "",
+        "   ",
+        "IP Address:127.0.0.1, IP Address:::1",
+        "email:user@example.com",
+        "URI:https://example.com/",
+        123,
+        { dns: ["example.com"] },
+        "DNS:bad name, DNS:, DNS:a@example.com",
+    ]) {
+        assert.deepEqual(parseSubjectAltNames(input), []);
+    }
+});
+
+test("parseSubjectAltNames: пробелы/дубли/верхний регистр нормализуются, >50 имён обрезаются", () => {
+    const input = [
+        " DNS: Example.COM ",
+        "DNS:example.com.",
+        "DNS:EXAMPLE.COM",
+        "DNS: api.example.com ",
+        ...Array.from({ length: 70 }, (_, index) => `DNS:h${index}.example.com`),
+    ].join(", ");
+
+    const names = parseSubjectAltNames(input);
+    assert.equal(names.length, 50);
+    assert.equal(names[0], "example.com");
+    assert.equal(names[1], "api.example.com");
+    assert.equal(names[2], "h0.example.com");
+    assert.equal(new Set(names).size, names.length);
+    assert.ok(names.every((name) => name === name.toLowerCase()));
+    assert.ok(!names.some((name) => name.includes(" ")));
+});
+
+test("collectCertSubdomains: scope оставляет same-scope SAN, исключает wildcard и внешние домены", () => {
+    const scope = createScope({ domain: "example.com" });
+    const results = [
+        { host: "a.example.com", san: ["a.example.com", "*.example.com", "b.example.com", "evil.com"] },
+        { host: "b.example.com", san: ["API.Example.COM", "api.example.com", "127.0.0.1"] },
+        { host: "c.example.com" },
+    ];
+
+    assert.deepEqual(
+        collectCertSubdomains(results, scope),
+        ["a.example.com", "api.example.com", "b.example.com"]
+    );
+    assert.deepEqual(collectCertSubdomains([], scope), []);
+    assert.deepEqual(collectCertSubdomains(results, scope, { max: 1 }), ["a.example.com"]);
+    assert.deepEqual(collectCertSubdomains(results, scope, { max: 0 }), []);
+});
+
+test("collectCertSubdomains: без scope фильтрует по домену результатов; невалидный/бросающий scope безопасен", () => {
+    const results = [
+        { host: "a.example.com", hostname: "a.example.com", san: ["a.example.com", "www.example.com", "evil.com", "*.example.com"] },
+        { host: "b.other.org", san: ["b.other.org", "x.other.org", "a.example.com.evil.com"] },
+    ];
+
+    assert.deepEqual(
+        collectCertSubdomains(results, null),
+        ["a.example.com", "b.other.org", "www.example.com", "x.other.org"]
+    );
+
+    assert.deepEqual(
+        collectCertSubdomains(results, { allowsUrl: () => { throw new Error("bad scope"); } }),
+        []
+    );
+
+    assert.deepEqual(
+        collectCertSubdomains(results, { allowsUrl: (url) => url === "not a valid url" }),
+        []
+    );
+
+    assert.deepEqual(
+        collectCertSubdomains([{ host: "[2001:db8::1]", san: ["::1", "example.com"] }], null),
+        []
+    );
 });

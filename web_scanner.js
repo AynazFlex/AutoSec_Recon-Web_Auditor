@@ -16,6 +16,7 @@ import {
     checkTlsHost,
     buildTlsFindings,
     probeWeakProtocols,
+    collectCertSubdomains,
 } from "./lib/tls.js";
 import {
     buildHeaderFindings,
@@ -107,6 +108,7 @@ let scanSummary = {
     jsEndpoints: [],
     tls: null,
     tlsHosts: [],
+    certSubdomains: [],
     authRoles: [],
     authRoleDiffs: [],
     crawl: null,
@@ -477,6 +479,7 @@ async function checkAllTls(baseUrl) {
     );
 
     scanSummary.tlsHosts = resultsWithWeak;
+    scanSummary.certSubdomains = collectCertSubdomains(resultsWithWeak, scope);
 
     const apexHost = new URL(baseUrl).hostname;
     const apexTls =
