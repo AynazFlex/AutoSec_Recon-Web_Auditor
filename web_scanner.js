@@ -5,7 +5,6 @@ import {
     findMissingTools,
     runTool,
     mapLimit,
-    shannonEntropy,
     normalizeDomain,
     createLogStream,
     addFinding,
@@ -35,6 +34,7 @@ import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { crawlSite, buildCrawlFindings, extractScripts, extractJsEndpoints } from "./lib/crawl.js";
 import { discoverApi, buildApiFindings } from "./lib/api.js";
+import { scanJsSecrets, extractSourceMapUrl } from "./lib/js-osint.js";
 import {
     buildInventory,
     buildInventoryFindings,
@@ -50,7 +50,7 @@ import {
     findPreviousRunDir,
     resolveRunDir,
 } from "./lib/diff.js";
-import { REDACTED, REDACTED_TELEGRAM, redactUrl } from "./lib/evidence.js";
+import { redactUrl } from "./lib/evidence.js";
 import { writeExports } from "./lib/export/index.js";
 import { writeArtifactManifest } from "./lib/export/artifacts.js";
 import { notifyRun } from "./lib/notify.js";
@@ -775,53 +775,49 @@ function scanJsContent(scriptUrl, content, seenMatches, pageUrl, seenEndpoints) 
         });
     }
 
-    const keyPattern =
-        /(secret|api[_-]?key|token|auth[_-]?key)["']?\s*[:=]\s*["']([A-Za-z0-9_\-.]{16,})["']/gi;
-    const keys = [];
-    for (const match of content.matchAll(keyPattern)) {
-        if (shannonEntropy(match[2]) >= 3.2) {
-            keys.push(`${match[1]}: ${REDACTED}`);
-        }
-    }
-    const uniqueKeys = pushUnique("Potential Key", keys);
-    if (uniqueKeys.length > 0) {
-        scanSummary.jsSecrets.push({
-            script: safeScriptUrl,
-            type: "Potential Key",
-            matches: uniqueKeys,
-        });
-        add({
-            id: `js.key.${safeScriptUrl}`,
-            title: "Возможный секрет в JavaScript",
-            severity: "high",
-            category: "js",
-            evidence: `${safeScriptUrl}: ${uniqueKeys.slice(0, 2).join(", ")}`,
-            recommendation:
-                "Вынесите секреты на сервер, смените ключи и добавьте их в .gitignore.",
-        });
-    }
+    for (const group of scanJsSecrets(content)) {
+        const unique = pushUnique(group.type, group.matches);
+        if (unique.length === 0) continue;
 
-    const telegramMatches =
-        content.match(/\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g) || [];
-    const telegramTokens = pushUnique(
-        "Telegram Bot",
-        telegramMatches.map(() => REDACTED_TELEGRAM)
-    );
-    if (telegramTokens.length > 0) {
         scanSummary.jsSecrets.push({
             script: safeScriptUrl,
-            type: "Telegram Bot",
-            matches: telegramTokens,
+            type: group.type,
+            matches: unique,
         });
-        add({
-            id: `js.telegram.${safeScriptUrl}`,
-            title: "Токен Telegram-бота в JavaScript",
-            severity: "high",
-            category: "js",
-            evidence: `${safeScriptUrl}: ${telegramTokens[0]}`,
-            recommendation:
-                "Отзовите токен через @BotFather и перенесите работу с API на сервер.",
-        });
+
+        if (group.kind === "potential-key") {
+            add({
+                id: `js.key.${safeScriptUrl}`,
+                title: "Возможный секрет в JavaScript",
+                severity: "high",
+                category: "js",
+                evidence: `${safeScriptUrl}: ${unique.slice(0, 2).join(", ")}`,
+                recommendation:
+                    "Вынесите секреты на сервер, смените ключи и добавьте их в .gitignore.",
+            });
+        } else if (group.kind === "telegram") {
+            add({
+                id: `js.telegram.${safeScriptUrl}`,
+                title: "Токен Telegram-бота в JavaScript",
+                severity: "high",
+                category: "js",
+                evidence: `${safeScriptUrl}: ${unique[0]}`,
+                recommendation:
+                    "Отзовите токен через @BotFather и перенесите работу с API на сервер.",
+            });
+        } else {
+            const isPrivateKey = group.kind === "private-key";
+            add({
+                id: `js.secret.${group.kind}.${safeScriptUrl}`,
+                title: `Секрет в JavaScript: ${group.type}`,
+                severity: group.severity,
+                category: "js",
+                evidence: `${safeScriptUrl}: ${unique.slice(0, 2).join(", ")}`,
+                recommendation: isPrivateKey
+                    ? "Удалите приватный ключ из клиентского кода, перевыпустите ключ и перенесите подпись на сервер."
+                    : "Отзовите и смените ключ, перенесите секреты на сервер и удалите их из клиентского кода.",
+            });
+        }
     }
 
     if (seenEndpoints) {
@@ -893,12 +889,14 @@ async function extractAndScanJs(baseUrl) {
 
         const seenMatches = new Set();
         const seenEndpoints = new Set();
+        const loadedUrls = new Set();
         let processed = 0;
 
         for (const candidate of uniqueCandidates.slice(0, config.js.maxScripts)) {
             let content = candidate.inline;
 
             if (content === null) {
+                loadedUrls.add(candidate.url);
                 content = await fetchText(candidate.url).catch((err) => {
                     logLine(`[js] ${candidate.url}: ${err.message}`);
                     return null;
@@ -915,17 +913,22 @@ async function extractAndScanJs(baseUrl) {
             );
             processed += 1;
 
-            const cleanUrl = candidate.url.split("?")[0];
-            if (candidate.inline === null && cleanUrl.endsWith(".js")) {
-                let mapUrl;
-                try {
-                    const parsed = new URL(candidate.url);
-                    parsed.pathname = `${parsed.pathname}.map`;
-                    mapUrl = parsed.toString();
-                } catch {
-                    mapUrl = `${candidate.url}.map`;
+            let mapUrl = extractSourceMapUrl(content, candidate.url);
+            if (!mapUrl && candidate.inline === null) {
+                const cleanUrl = candidate.url.split("?")[0];
+                if (cleanUrl.endsWith(".js")) {
+                    try {
+                        const parsed = new URL(candidate.url);
+                        parsed.pathname = `${parsed.pathname}.map`;
+                        mapUrl = parsed.toString();
+                    } catch {
+                        mapUrl = `${candidate.url}.map`;
+                    }
                 }
+            }
 
+            if (mapUrl && !loadedUrls.has(mapUrl)) {
+                loadedUrls.add(mapUrl);
                 const sourceMap = await fetchText(mapUrl).catch(() => null);
                 if (sourceMap) {
                     scanJsContent(

@@ -45,11 +45,11 @@
 * **Аутентификация и сессии**: `auth.jwt` пассивно собирает JWT из cookie/ответа/URL и проверяет `alg:none`, отсутствие подписи и `exp`; `auth.session` ищет токены в query-параметрах, слишком широкий `Domain` у session-cookie и добавляет info-чек-лист ручной проверки session fixation/logout/MFA; `auth.login-surface` пассивно помечает info-находкой login/signin/auth/admin-пути со статусом 2xx из результатов FFUF и `inventory.urls` (без запросов и query в evidence); `auth.default-creds` — активная проверка паролей по умолчанию с двойным opt-in (`--active` + `checks.auth.defaultCreds=true`), лимитом попыток и паузой. Значения токенов, cookie и паролей не сохраняются.
 * **Загрузка файлов и race conditions**: `upload.surface` пассивно находит file-формы, multipart-enctype и upload-endpoint'ы, `upload.probe` (opt-in: `--active` + `checks.upload.probe=true`) загружает только безвредный `text/plain` `.txt` с маркером и напоминает удалить файл вручную; `race.surface` пассивно помечает купоны/переводы/оплату/голосования/приглашения для **ручной** проверки гонок. Активные параллельные state-changing запросы не отправляются.
 * **Зависимости и CVE**: `cve.inventory` пассивно превращает в находки точные совпадения из офлайн-кэша OSV/NVD и `npm audit` локального проекта (`--advisories`, `--project`), всегда указывая версию и источник; `cve.nuclei` — активная двойная opt-in проверка (`--active` + `checks.cve.nuclei=true`), запускающая nuclei только по CVE-шаблонам без interactsh и intrusive/bruteforce/fuzz/dos. Результат nuclei считается кандидатом на ручное подтверждение.
-* **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов, source maps, поиск:
+* **JS-OSINT Разведка**: Скачивание внешних и инлайн JavaScript-файлов и source maps (директива `sourceMappingURL` в строковых и блочных комментариях; при её отсутствии — fallback `<script>.map`; только same-origin, `data:` и внешние URL отбрасываются, один map-URL не загружается дважды). Поиск:
   * Путей API (`/api/v1/...`).
-  * Токенов доступа и API-ключей (с проверкой энтропии).
-  * Токенов Telegram-ботов.
-  * Найденные значения ключей и токенов не попадают в отчёт и артефакты в открытом виде: в `summary.json`, `findings.json` и HTML они заменяются на `[redacted]` / `[redacted-telegram-token]`, а параметры скриптов с секретами маскируются.
+  * Известных форматов секретов: AWS Access Key ID (`AKIA...`), GitHub token (`ghp_/gho_/ghu_/ghs_/ghr_...`), Slack token (`xox[baprs]-...`), Google API key (`AIza...`), приватные ключи (`-----BEGIN ... PRIVATE KEY-----` без тела), токены Telegram-ботов.
+  * Обобщённых `Potential Key`/`secret`/`token`/`api_key` c порогом энтропии.
+  * Сырые значения секретов не сохраняются и не попадают в `summary.json`, `findings.json`, `report.html` и экспорт: в matches/evidence используются маскированные маркеры `[redacted]`, `[redacted-aws]`, `[redacted-github]`, `[redacted-slack]`, `[redacted-google]`, `[redacted-private-key]`, `[redacted-telegram-token]`, параметры URL скриптов маскируются. Новые форматы дают находки `js.secret.<kind>.<script>` (severity не ниже high; приватный ключ — critical), прежние `js.key.<script>` и `js.telegram.<script>` сохранены. Source map не парсится как JSON-карта: сканируется его текст как JS.
 
 ### 3. Автономный HTML-отчёт
 * Полностью автономный отчёт: CSS и SVG-диаграммы встроены в HTML, без CDN и внешних зависимостей.
@@ -573,7 +573,8 @@ scans/
 │   ├── inventory.js    # Технологии, JS-чанки/манифесты, офлайн-CVE и npm audit; единый inventory.json
 │   ├── evidence.js     # Evidence-артефакты и redaction: заголовки, URL, токены, cookie, PII
 │   ├── checks/         # Фреймворк проверок: реестр, runner, evidence, лимиты; C2.1-C2.7
-│   ├── tls.js          # Сбор TLS-целей и проверка сертификатов
+│   ├── tls.js          # Сбор TLS-целей, проверка сертификатов, weak-протоколы и SAN
+│   ├── js-osint.js     # Чистые функции JS-OSINT: форматы секретов и sourceMappingURL
 │   ├── diff.js         # Сравнение находок между прогонами и с baseline
 │   ├── notify.js       # Webhook/Telegram-уведомления: payload, policy, env, безопасная доставка
 │   ├── export/         # JSON, SARIF 2.1.0, baseline/retest и artifacts.json для CI

@@ -967,3 +967,34 @@ test("renderReport без certSubdomains и старый tlsHosts без san н�
         assert.ok(!html.includes("[object Object]"));
     }
 });
+
+
+test("renderReport показывает маскированные jsSecrets новых форматов и экранирует их", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        jsSecrets: [
+            { script: "https://example.com/app.js", type: "AWS Access Key", matches: ["[redacted-aws]", xss] },
+            { script: "https://example.com/app.js", type: "GitHub Token", matches: ["[redacted-github]"] },
+            { script: "https://example.com/app.js", type: "Google API Key", matches: ["[redacted-google]"] },
+            { script: "https://example.com/app.js", type: "Slack Token", matches: ["[redacted-slack]"] },
+            { script: "https://example.com/app.js", type: "Private Key", matches: ["[redacted-private-key]"] },
+        ],
+    });
+
+    for (const marker of [
+        "[redacted-aws]",
+        "[redacted-github]",
+        "[redacted-google]",
+        "[redacted-slack]",
+        "[redacted-private-key]",
+    ]) {
+        assert.ok(html.includes(marker), `маркер ${marker} должен быть в отчёте`);
+    }
+    assert.ok(html.includes("AWS Access Key"));
+    assert.ok(html.includes("Private Key"));
+    assert.ok(!html.includes(xss));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+    assert.ok(!html.includes("undefined"));
+});

@@ -1,5 +1,40 @@
 # Учебные заметки
 
+## 2026-12-25 — JS-OSINT пропускал известные форматы ключей и игнорировал sourceMappingURL
+
+### Ручной сценарий
+
+1. Запустить `node web_scanner.js` по цели, чей JS содержит AWS/GitHub/Slack/Google-ключ или приватный ключ, а также директиву `//# sourceMappingURL=...`.
+2. Открыть `summary.json` (`jsSecrets`, `findings`, `jsEndpoints`) и `report.html`.
+
+### Наблюдаемый признак
+
+`scanJsContent` искал только обобщённый `secret|api_key|token` с энтропией и Telegram-токен; известные форматы ключей не давали находок. Source map искался только добавлением `.map` к URL `.js`, а директива `sourceMappingURL` (особенно с нестандартным путём/query) не учитывалась.
+
+### Почему это баг
+
+Известные форматы ключей (AWS/GitHub/Slack/Google/private key) имеют характерные префиксы и должны обнаруживаться даже без имени переменной `apiKey`/`token`. Source map может лежать не рядом со скриптом: директива `sourceMappingURL` указывает фактический URL, причём внешние карты запрашивать нельзя.
+
+### Что делает сканер
+
+- `lib/js-osint.js`:
+  - `scanJsSecrets(content)` возвращает группы `{ type, kind, severity, matches }` для AWS `AKIA[0-9A-Z]{16}`, GitHub `gh[pousr]_[A-Za-z0-9]{20,}`, Slack `xox[baprs]-...`, Google `AIza[0-9A-Za-z_-]{35}`, приватного ключа только по заголовку `-----BEGIN ... PRIVATE KEY-----` (без тела), Telegram и прежнего `Potential Key` (имя похоже на secret/api_key/token/auth_key, значение ≥16 символов и энтропия ≥3.2). Совпадения заменяются маркерами `[redacted-aws]`, `[redacted-github]`, `[redacted-slack]`, `[redacted-google]`, `[redacted-private-key]`, `[redacted]`, `[redacted-telegram-token]`; сырые значения не возвращаются; пересечения с известными форматами не дублируются в `Potential Key`; лимит 50 на тип.
+  - `extractSourceMapUrl(content, scriptUrl)` ищет последнюю директиву `//# sourceMappingURL=...` или `/*# sourceMappingURL=... */` (с кавычками/пробелами), разрешает относительный путь от URL скрипта, сохраняет query, принимает только `http(s)` и тот же origin; `data:`, внешние URL, пробелы в значении и невалидные URL отбрасывает.
+- `web_scanner.js`: `scanJsContent` использует `scanJsSecrets`; формат `scanSummary.jsSecrets` (`{script,type,matches}`) и прежние находки `js.key.<script>`/`js.telegram.<script>` сохранены; новые форматы дают `js.secret.<kind>.<redacted-script-url>` severity `high` (приватный ключ — `critical`) с маскированным evidence. Для source maps URL берётся из директивы; при её отсутствии сохранён fallback `<script>.map` для `.js`; `loadedUrls` исключает повторную загрузку одного URL; `extractJsEndpoints` не менялся.
+- `tests/js-osint.test.js`, `tests/report.test.js`, `tests/smoke.test.js`: проверки всех форматов, границ длины, нескольких ключей одного типа, отсутствия сырых секретов в summary/report/export, sourceMappingURL (относительный/корневой/query/блочный/внешний/`data:`), загрузки карты по директиве.
+
+### Чего не делает
+
+- Не проверяет валидность/живость найденных ключей сетевыми запросами и не разбирает source map как JSON (сканирует его текст как JS).
+- Не загружает source maps с другого origin и не следует редиректам на внешний origin (это ограничивает HTTP-клиент/scope).
+- Не меняет формат существующих находок `js.key.*`/`js.telegram.*` и не трогает `extractJsEndpoints`.
+
+### Что осталось непонятным / на заметку
+
+- Маскированные маркеры одного типа одинаковы, поэтому глобальный `seenMatches` в `scanJsContent` схлопывает несколько ключей одного типа в одном прогоне; `scanJsSecrets` при этом возвращает все совпадения (до 50).
+- Валидные ключи с нестандартными префиксами (`ASIA...`, новые форматы GitHub/Slack) попадут только в `Potential Key`, если рядом есть подходящее имя переменной.
+- Если в скрипте несколько директив `sourceMappingURL`, берётся последняя; относительные пути резолвятся от URL скрипта, а не от страницы.
+
 ## 2026-12-25 — SAN-имена из TLS-сертификатов терялись после проверки сертификата
 
 ### Ручной сценарий

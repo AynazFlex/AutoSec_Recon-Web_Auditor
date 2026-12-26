@@ -374,8 +374,20 @@ test(
                         '$.ajax({ url: "/internal/stats" });' +
                         'const external = "https://other.test/api/secret";' +
                         'const apiKey = "aZ9xQ2mN7pL4kR8tW1vB6yC3";' +
-                        'const bot = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";'
+                        'const bot = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";' +
+                        'const gh = "ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234";' +
+                        'const gapi = "AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke";' +
+                        'const aws = "AKIASMOKESMOKESMOKES";' +
+                        '//# sourceMappingURL=/custom/app.js.map?v=1\n'
                 );
+                return;
+            }
+
+            if (req.url.startsWith("/custom/app.js.map")) {
+                res.writeHead(200, {
+                    "Content-Type": "application/json",
+                });
+                res.end('fetch("/api/v9/from-map");');
                 return;
             }
 
@@ -544,6 +556,38 @@ test(
                 ),
                 "Telegram-токен должен быть обнаружен в замаскированном виде"
             );
+            for (const [type, marker] of [
+                ["GitHub Token", "[redacted-github]"],
+                ["Google API Key", "[redacted-google]"],
+                ["AWS Access Key", "[redacted-aws]"],
+            ]) {
+                assert.ok(
+                    summary.jsSecrets.some(
+                        (entry) =>
+                            entry.type === type &&
+                            entry.matches.includes(marker)
+                    ),
+                    `${type} должен быть обнаружен в замаскированном виде`
+                );
+            }
+            assert.ok(
+                !summaryText.includes("ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234"),
+                "GitHub-токен не должен попадать в summary"
+            );
+            assert.ok(
+                !summaryText.includes("AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke"),
+                "Google API key не должен попадать в summary"
+            );
+            assert.ok(
+                !summaryText.includes("AKIASMOKESMOKESMOKES"),
+                "AWS key не должен попадать в summary"
+            );
+            assert.ok(
+                summary.findings.some((finding) =>
+                    String(finding.id).startsWith("js.secret.github.")
+                ),
+                "должна быть находка js.secret.github.*"
+            );
             assert.equal(summary.tlsHosts.length, 1);
             assert.equal(summary.tlsHosts[0].url, `https://127.0.0.1:${port}`);
             assert.equal(summary.tlsHosts[0].valid, false);
@@ -631,6 +675,10 @@ test(
             assert.ok(endpointUrls.includes("/api/v1/users?page=1&limit=20"));
             assert.ok(endpointUrls.includes("/api/v1/items"));
             assert.ok(endpointUrls.includes("/internal/stats"));
+            assert.ok(
+                endpointUrls.includes("/api/v9/from-map"),
+                "sourceMappingURL должен загружаться и сканироваться"
+            );
             assert.ok(
                 !endpointUrls.some((url) => url.includes("other.test")),
                 "внешние endpoint'ы не должны попадать в инвентарь"
@@ -911,6 +959,9 @@ test(
             const exportedText = fs.readFileSync(jsonPath, "utf-8");
             assert.ok(!exportedText.includes("aZ9xQ2mN7pL4kR8tW1vB6yC3"));
             assert.ok(!exportedText.includes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"));
+            assert.ok(!exportedText.includes("ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234"));
+            assert.ok(!exportedText.includes("AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke"));
+            assert.ok(!exportedText.includes("AKIASMOKESMOKESMOKES"));
             const exported = JSON.parse(exportedText);
             assert.equal(exported.schemaVersion, "1.0");
             assert.equal(exported.target.domain, "smoke.local");
@@ -946,6 +997,12 @@ test(
             assert.ok(!report.includes("aZ9xQ2mN7pL4kR8tW1vB6yC3"));
             assert.ok(!report.includes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"));
             assert.ok(report.includes("[redacted-telegram-token]"));
+            assert.ok(report.includes("[redacted-github]"));
+            assert.ok(report.includes("[redacted-google]"));
+            assert.ok(report.includes("[redacted-aws]"));
+            assert.ok(!report.includes("ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234"));
+            assert.ok(!report.includes("AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke"));
+            assert.ok(!report.includes("AKIASMOKESMOKESMOKES"));
             assert.ok(report.includes("/api/v1/users?page=1&amp;limit=20"));
             assert.ok(report.includes("smoke.local"));
             assert.ok(!report.includes("cdn.tailwindcss.com"));
