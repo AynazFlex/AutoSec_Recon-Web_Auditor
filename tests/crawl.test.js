@@ -75,6 +75,88 @@ test("extractLinks разрешает относительные ссылки и
     ]);
 });
 
+test("extractLinks понимает base href, iframe/frame/embed/object и meta refresh", () => {
+    const html = `
+<base href="/app/">
+<a href="page">Page</a>
+<iframe src="frame.html"></iframe>
+<frame src="/legacy/frame">
+<embed src="doc.pdf">
+<object data="movie.swf"></object>
+<meta http-equiv="refresh" content="0; url=next">
+`;
+
+    const links = extractLinks(html, "https://example.com/dir/page");
+
+    assert.deepEqual(links, [
+        "https://example.com/app/page",
+        "https://example.com/app/frame.html",
+        "https://example.com/legacy/frame",
+        "https://example.com/app/doc.pdf",
+        "https://example.com/app/movie.swf",
+        "https://example.com/app/next",
+    ]);
+});
+
+test("extractLinks использует первый валидный base и не делает base ссылкой", () => {
+    const html = `
+<base href="">
+<base href="javascript:alert(1)">
+<base href="/sub/">
+<base href="/ignored/">
+<a href="relative">Relative</a>
+`;
+
+    assert.deepEqual(
+        extractLinks(html, "https://example.com/dir/page"),
+        ["https://example.com/sub/relative"]
+    );
+});
+
+test("extractLinks разбирает варианты meta refresh и дедуплицирует ссылки", () => {
+    const html = `
+<meta http-equiv="Refresh" content="0;URL=/upper">
+<meta http-equiv='refresh' content="3; url='/quoted?x=1#frag'">
+<meta http-equiv="refresh" content="0; url = /spaced">
+<meta http-equiv="refresh" content="5; url=/upper">
+<meta http-equiv="refresh" content="not-a-refresh">
+<meta name="description" content="0; url=/not-refresh">
+<a href="/upper">Duplicate</a>
+<iframe src="/upper"></iframe>
+`;
+
+    assert.deepEqual(
+        extractLinks(html, "https://example.com/dir/"),
+        [
+            "https://example.com/upper",
+            "https://example.com/quoted?x=1",
+            "https://example.com/spaced",
+        ]
+    );
+});
+
+test("extractLinks пропускает опасные схемы, битый refresh и пустой base", () => {
+    const html = `
+<base href="">
+<a href="javascript:alert(1)">JS</a>
+<a href="mailto:test@example.com">Mail</a>
+<a href="tel:+100000">Tel</a>
+<a href="blob:https://example.com/uuid">Blob</a>
+<iframe src="javascript:alert(1)"></iframe>
+<iframe src="data:text/html,hi"></iframe>
+<object data="mailto:test@example.com"></object>
+<meta http-equiv="refresh" content="5">
+<meta http-equiv="refresh" content="0; url=javascript:alert(1)">
+<meta http-equiv="refresh" content="0; url=data:text/html,hi">
+<a href="/ok">OK</a>
+`;
+
+    assert.deepEqual(
+        extractLinks(html, "https://example.com/page"),
+        ["https://example.com/ok"]
+    );
+});
+
 test("extractForms собирает action, метод и поля без значений", () => {
     const html = `
 <form action="/login" method="post">
@@ -324,6 +406,92 @@ test("crawlSite обходит same-origin, уважает robots, глубин�
     );
     assert.deepEqual(loginParams.names, ["ref"]);
     assert.equal(inventory.generatedAt, "2026-01-01T00:00:00.000Z");
+});
+
+test("crawlSite обходит iframe/object/embed/meta refresh и соблюдает robots для iframe", async () => {
+    const origin = "https://frames.test";
+    const requests = [];
+    const pages = new Map([
+        [
+            `${origin}/robots.txt`,
+            page("User-agent: *\nDisallow: /private-frame\n", "text/plain"),
+        ],
+        [
+            `${origin}/`,
+            page(
+                `<html><head><title>Frames</title>
+                 <base href="/portal/">
+                 <meta http-equiv="refresh" content="0;URL=/portal/refresh">
+                 <iframe src="/portal/frame"></iframe>
+                 <object data="/portal/object"></object>
+                 <embed src="/portal/embed">
+                 <iframe src="/private-frame"></iframe>
+                 <iframe src="https://other.test/external"></iframe>
+                 </head><body><a href="/about">About</a></body></html>`
+            ),
+        ],
+        [
+            `${origin}/portal/refresh`,
+            page(`<html><body><a href="/refresh-child">Child</a></body></html>`),
+        ],
+        [
+            `${origin}/portal/frame`,
+            page(`<html><head><title>Frame</title></head></html>`),
+        ],
+        [
+            `${origin}/portal/object`,
+            page(`<html><head><title>Object</title></head></html>`),
+        ],
+        [
+            `${origin}/portal/embed`,
+            page(`<html><head><title>Embed</title></head></html>`),
+        ],
+        [
+            `${origin}/about`,
+            page(`<html><head><title>About</title></head></html>`),
+        ],
+        [
+            `${origin}/refresh-child`,
+            page(`<html><head><title>Child</title></head></html>`),
+        ],
+    ]);
+
+    const fetchPage = async (url) => {
+        requests.push(url);
+        if (!pages.has(url)) {
+            return page("not found", "text/plain", 404);
+        }
+        return pages.get(url);
+    };
+
+    const inventory = await crawlSite({
+        startUrl: `${origin}/`,
+        fetchPage,
+        maxDepth: 2,
+        maxPages: 20,
+        now: () => new Date("2026-01-01T00:00:00Z"),
+    });
+
+    const urls = inventory.pages.map((entry) => entry.url);
+    assert.ok(urls.includes(`${origin}/portal/refresh`));
+    assert.ok(urls.includes(`${origin}/portal/frame`));
+    assert.ok(urls.includes(`${origin}/portal/object`));
+    assert.ok(urls.includes(`${origin}/portal/embed`));
+    assert.ok(urls.includes(`${origin}/about`));
+    assert.ok(urls.includes(`${origin}/refresh-child`));
+
+    assert.ok(!urls.includes(`${origin}/private-frame`));
+    assert.ok(!requests.includes(`${origin}/private-frame`));
+    assert.ok(!requests.some((url) => url.startsWith("https://other.test/")));
+    assert.equal(inventory.stats.skippedRobots, 1);
+    assert.ok(inventory.stats.externalLinks >= 1);
+    assert.ok(
+        inventory.links.some(
+            (link) =>
+                link.from === `${origin}/` &&
+                link.to === `${origin}/portal/frame`
+        )
+    );
 });
 
 test("crawlSite ограничивает число страниц", async () => {
