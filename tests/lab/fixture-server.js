@@ -185,7 +185,18 @@ export function createVulnerableFixtureServer() {
                 "content-type": "application/json; charset=utf-8",
             });
             res.end(
-                JSON.stringify({ version: 3, sources: ["app.js"], mappings: "" })
+                JSON.stringify({
+                    version: 3,
+                    sources: [
+                        "webpack:///src/config.js",
+                        "webpack:///src/api.js",
+                    ],
+                    sourcesContent: [
+                        'const awsKey = "AKIAFIXTURESECRET123";',
+                        'fetch("/api/v2/map-users");',
+                    ],
+                    mappings: "",
+                })
             );
             return;
         }

@@ -300,6 +300,62 @@ test(
                 "fetch из app.js извлечён в jsEndpoints"
             );
             assert.ok(
+                summary.jsEndpoints?.some(
+                    (endpoint) =>
+                        endpoint.url === "/api/v2/map-users" &&
+                        String(endpoint.source).includes(
+                            "/assets/app.js.map#source-1"
+                        )
+                ),
+                "endpoint из sourcesContent source map извлечён с меткой исходника"
+            );
+            const rawMapSecret = "AKIAFIXTURESECRET123";
+            assert.ok(
+                summary.jsSecrets?.some(
+                    (entry) =>
+                        entry.type === "AWS Access Key" &&
+                        entry.matches.includes("[redacted-aws]") &&
+                        String(entry.script).includes(
+                            "/assets/app.js.map#source-0"
+                        )
+                ),
+                "секрет из sourcesContent source map найден и замаскирован"
+            );
+            assert.ok(
+                summary.findings?.some(
+                    (finding) =>
+                        String(finding.id).startsWith("js.secret.aws.") &&
+                        String(finding.id).includes(
+                            "/assets/app.js.map#source-0"
+                        )
+                ),
+                "находка по секрету из source map создана"
+            );
+            const summaryRaw = fs.readFileSync(
+                path.join(result.runDir, "summary.json"),
+                "utf-8"
+            );
+            assert.ok(
+                !summaryRaw.includes(rawMapSecret),
+                "сырой секрет из source map не попадает в summary"
+            );
+            assert.ok(
+                summaryRaw.includes("[redacted-aws]"),
+                "маскированный маркер секрета из source map есть в summary"
+            );
+            const reportRaw = fs.readFileSync(
+                path.join(result.runDir, "report.html"),
+                "utf-8"
+            );
+            assert.ok(
+                !reportRaw.includes(rawMapSecret),
+                "сырой секрет из source map не попадает в отчёт"
+            );
+            assert.ok(
+                reportRaw.includes("[redacted-aws]"),
+                "маскированный маркер секрета из source map есть в отчёте"
+            );
+            assert.ok(
                 summary.api?.stats?.specsFound >= 1,
                 "OpenAPI-спека найдена"
             );

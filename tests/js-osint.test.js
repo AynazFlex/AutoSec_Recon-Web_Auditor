@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scanJsSecrets, extractSourceMapUrl } from "../lib/js-osint.js";
+import {
+    scanJsSecrets,
+    extractSourceMapUrl,
+    parseSourceMap,
+} from "../lib/js-osint.js";
 
 test("scanJsSecrets: известные форматы ключей маскируются и не содержат сырых значений", () => {
     const aws = "AKIAABCDEFGHIJKLMNOP";
@@ -97,6 +101,150 @@ test("scanJsSecrets: граница длины ключей и нескольк�
     assert.equal(awsGroup.matches.length, 2);
     assert.ok(awsGroup.matches.every((match) => match.includes("[redacted")));
     assert.ok(!JSON.stringify(groups).includes("AKIAZZZZZZZZZZZZZZZZ"));
+});
+
+test("parseSourceMap: разбирает v3 sourcesContent и отдаёт исходники по отдельности", () => {
+    const secret = "AKIAABCDEFGHIJKLMNOP";
+    const map = {
+        version: 3,
+        file: "app.js",
+        sources: ["webpack:///src/secret.js", "webpack:///src/api.js"],
+        sourcesContent: [
+            `const awsKey = "${secret}";`,
+            'fetch("/api/v1/users");',
+        ],
+        mappings: "AAAA",
+    };
+
+    const parsed = parseSourceMap(JSON.stringify(map));
+    assert.equal(parsed.truncated, false);
+    assert.equal(parsed.sources.length, 2);
+    assert.deepEqual(parsed.sources[0], {
+        source: "webpack:///src/secret.js",
+        content: `const awsKey = "${secret}";`,
+    });
+    assert.deepEqual(parsed.sources[1], {
+        source: "webpack:///src/api.js",
+        content: 'fetch("/api/v1/users");',
+    });
+    assert.equal(
+        parsed.totalBytes,
+        Buffer.byteLength(map.sourcesContent[0], "utf8") +
+            Buffer.byteLength(map.sourcesContent[1], "utf8")
+    );
+
+    const groups = scanJsSecrets(parsed.sources[0].content);
+    const aws = groups.find((group) => group.kind === "aws");
+    assert.ok(aws);
+    assert.deepEqual(aws.matches, ["[redacted-aws]"]);
+    assert.ok(!JSON.stringify(groups).includes(secret));
+    assert.ok(parsed.sources[1].content.includes('fetch("/api/v1/users")'));
+});
+
+test("parseSourceMap: битый JSON, не-v3, нет sourcesContent и мусорные значения безопасны", () => {
+    const empty = { sources: [], totalBytes: 0, truncated: false };
+
+    for (const input of [
+        "",
+        "{",
+        "not json",
+        "[]",
+        "null",
+        "123",
+        null,
+        undefined,
+        42,
+        {},
+    ]) {
+        assert.deepEqual(parseSourceMap(input), empty);
+    }
+
+    for (const map of [
+        { version: 2, sources: ["a.js"], sourcesContent: ["x"] },
+        { version: "3", sources: ["a.js"], sourcesContent: ["x"] },
+        { version: 3, sources: ["a.js"] },
+        { version: 3, sources: ["a.js"], sourcesContent: "x" },
+        { version: 3, sources: "a.js", sourcesContent: ["x"] },
+        { version: 3, sources: ["a.js"], sourcesContent: [] },
+        { version: 3, sources: ["a.js"], sourcesContent: [""] },
+        { version: 3, sources: ["a.js"], sourcesContent: ["   "] },
+    ]) {
+        assert.deepEqual(parseSourceMap(JSON.stringify(map)), empty);
+    }
+
+    const mixed = parseSourceMap(
+        JSON.stringify({
+            version: 3,
+            sources: [123, null, "", "   ", "ok.js", "skip.js"],
+            sourcesContent: [{}, "ignored", "ignored", "ignored", "fetch('/ok');", 42],
+        })
+    );
+    assert.deepEqual(mixed, {
+        sources: [{ source: "ok.js", content: "fetch('/ok');" }],
+        totalBytes: Buffer.byteLength("fetch('/ok');", "utf8"),
+        truncated: false,
+    });
+});
+
+test("parseSourceMap: пустой sources, лимиты числа исходников и общего объёма", () => {
+    const emptyMap = parseSourceMap(
+        JSON.stringify({ version: 3, sources: [], sourcesContent: [] })
+    );
+    assert.deepEqual(emptyMap, { sources: [], totalBytes: 0, truncated: false });
+
+    const makeMap = (contents) =>
+        JSON.stringify({
+            version: 3,
+            sources: contents.map((_, index) => `src/${index}.js`),
+            sourcesContent: contents,
+        });
+
+    const limitedCount = parseSourceMap(makeMap(["a", "b", "c"]), {
+        maxSources: 2,
+    });
+    assert.equal(limitedCount.sources.length, 2);
+    assert.equal(limitedCount.totalBytes, 2);
+    assert.equal(limitedCount.truncated, true);
+
+    const zeroSources = parseSourceMap(makeMap(["a"]), { maxSources: 0 });
+    assert.deepEqual(zeroSources, { sources: [], totalBytes: 0, truncated: true });
+
+    const limitedBytes = parseSourceMap(makeMap(["12345", "67890", "abc"]), {
+        maxBytes: 10,
+    });
+    assert.equal(limitedBytes.sources.length, 2);
+    assert.equal(limitedBytes.totalBytes, 10);
+    assert.equal(limitedBytes.truncated, true);
+
+    const exactBytes = parseSourceMap(makeMap(["12345"]), { maxBytes: 5 });
+    assert.deepEqual(exactBytes, {
+        sources: [{ source: "src/0.js", content: "12345" }],
+        totalBytes: 5,
+        truncated: false,
+    });
+
+    const tooBig = parseSourceMap(makeMap(["123456", "x"]), { maxBytes: 5 });
+    assert.deepEqual(tooBig, { sources: [], totalBytes: 0, truncated: true });
+
+    const defaults = parseSourceMap(makeMap(["ok"]), null);
+    assert.equal(defaults.sources.length, 1);
+});
+
+test("parseSourceMap: Unicode и JSON escape-последовательности декодируются", () => {
+    const rawJson =
+        '{"version":3,"sources":["src/\\u0410.js"],"sourcesContent":["const greeting = \\"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442\\";\\nfetch(\\"/api/v1/users\\");"]}';
+    const parsed = parseSourceMap(rawJson);
+    assert.equal(parsed.sources.length, 1);
+    assert.equal(parsed.sources[0].source, "src/А.js");
+    assert.equal(
+        parsed.sources[0].content,
+        'const greeting = "Привет";\nfetch("/api/v1/users");'
+    );
+    assert.equal(
+        parsed.totalBytes,
+        Buffer.byteLength(parsed.sources[0].content, "utf8")
+    );
+    assert.ok(parsed.totalBytes > parsed.sources[0].content.length);
 });
 
 test("extractSourceMapUrl: относительный путь, корень, блочный комментарий, query", () => {

@@ -34,7 +34,11 @@ import { createScope } from "./lib/scope.js";
 import { createHttpClient } from "./lib/http.js";
 import { crawlSite, buildCrawlFindings, extractScripts, extractJsEndpoints } from "./lib/crawl.js";
 import { discoverApi, buildApiFindings } from "./lib/api.js";
-import { scanJsSecrets, extractSourceMapUrl } from "./lib/js-osint.js";
+import {
+    scanJsSecrets,
+    extractSourceMapUrl,
+    parseSourceMap,
+} from "./lib/js-osint.js";
 import {
     buildInventory,
     buildInventoryFindings,
@@ -926,13 +930,27 @@ async function extractAndScanJs(baseUrl) {
                 loadedUrls.add(mapUrl);
                 const sourceMap = await fetchText(mapUrl).catch(() => null);
                 if (sourceMap) {
-                    scanJsContent(
-                        mapUrl,
-                        sourceMap,
-                        seenMatches,
-                        candidate.pageUrl,
-                        seenEndpoints
-                    );
+                    const parsedMap = parseSourceMap(sourceMap);
+                    if (parsedMap.sources.length > 0) {
+                        const mapLabel = redactUrl(mapUrl).replace(/#.*$/, "");
+                        parsedMap.sources.forEach((entry, index) => {
+                            scanJsContent(
+                                `${mapLabel}#source-${index}`,
+                                entry.content,
+                                seenMatches,
+                                candidate.pageUrl,
+                                seenEndpoints
+                            );
+                        });
+                    } else {
+                        scanJsContent(
+                            mapUrl,
+                            sourceMap,
+                            seenMatches,
+                            candidate.pageUrl,
+                            seenEndpoints
+                        );
+                    }
                 }
             }
         }
