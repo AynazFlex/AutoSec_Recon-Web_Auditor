@@ -427,6 +427,15 @@ test(
                     (component) => component.name === "Express"
                 )
             );
+            assert.ok(
+                inventory.technologies.chunks.some(
+                    (chunk) =>
+                        chunk.url ===
+                            `${scenario.baseUrl}static/chunks/fixture-lazy.js` &&
+                        chunk.source === "script-content"
+                ),
+                "чанк из содержимого скрипта должен попасть в inventory.json"
+            );
         } finally {
             await close(server);
             fs.rmSync(workspace, { recursive: true, force: true });

@@ -374,6 +374,7 @@ test(
                         'axios.get("/api/v1/items");' +
                         '$.ajax({ url: "/internal/stats" });' +
                         'const external = "https://other.test/api/secret";' +
+                        'import("/static/chunks/smoke-async.js");' +
                         'const apiKey = "aZ9xQ2mN7pL4kR8tW1vB6yC3";' +
                         'const bot = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";' +
                         'const gh = "ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234";' +
@@ -831,6 +832,31 @@ test(
                     (chunk) => chunk.url === `${baseUrl}/app.js`
                 ),
                 "JS-чанк должен попасть в инвентарь"
+            );
+            assert.ok(
+                Array.isArray(summary.jsChunks) &&
+                    summary.jsChunks.includes(
+                        `${baseUrl}/static/chunks/smoke-async.js`
+                    ),
+                "чанк из содержимого скрипта должен попасть в summary.jsChunks"
+            );
+            assert.ok(
+                techInventory.chunks.some(
+                    (chunk) =>
+                        chunk.url ===
+                            `${baseUrl}/static/chunks/smoke-async.js` &&
+                        chunk.source === "script-content"
+                ),
+                "чанк из содержимого скрипта должен попасть в инвентарь"
+            );
+            assert.ok(
+                inventory.technologies.chunks.some(
+                    (chunk) =>
+                        chunk.url ===
+                            `${baseUrl}/static/chunks/smoke-async.js` &&
+                        chunk.source === "script-content"
+                ),
+                "чанк из скрипта должен попасть в единый inventory.json"
             );
 
             assert.ok(summary.checks, "этап проверок должен сохранить результат");

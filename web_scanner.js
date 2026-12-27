@@ -44,6 +44,7 @@ import {
     buildInventoryFindings,
     buildUnifiedInventory,
     validateInventory,
+    extractScriptChunks,
 } from "./lib/inventory.js";
 import {
     createDefaultCheckRegistry,
@@ -113,6 +114,7 @@ let scanSummary = {
     server: "Не определено",
     jsSecrets: [],
     jsEndpoints: [],
+    jsChunks: [],
     tls: null,
     tlsHosts: [],
     certSubdomains: [],
@@ -747,7 +749,13 @@ async function detectCMS(baseUrl) {
     }
 }
 
-function scanJsContent(scriptUrl, content, pageUrl, seenEndpoints) {
+function scanJsContent(
+    scriptUrl,
+    content,
+    pageUrl,
+    seenEndpoints,
+    seenChunks
+) {
     const safeScriptUrl = redactUrl(scriptUrl);
     const seenMatches = new Set();
     const pushUnique = (type, matches, limit = 3) => {
@@ -831,6 +839,19 @@ function scanJsContent(scriptUrl, content, pageUrl, seenEndpoints) {
             });
         }
     }
+
+    if (seenChunks) {
+        const chunkLimit = Math.max(
+            0,
+            Number(config.inventory.maxChunks ?? 0) || 0
+        );
+        for (const chunkUrl of extractScriptChunks(content, scriptUrl)) {
+            if (scanSummary.jsChunks.length >= chunkLimit) break;
+            if (seenChunks.has(chunkUrl)) continue;
+            seenChunks.add(chunkUrl);
+            scanSummary.jsChunks.push(chunkUrl);
+        }
+    }
 }
 
 async function extractAndScanJs(baseUrl) {
@@ -840,6 +861,7 @@ async function extractAndScanJs(baseUrl) {
 
     scanSummary.jsSecrets = [];
     scanSummary.jsEndpoints = [];
+    scanSummary.jsChunks = [];
 
     try {
         const html = await fetchText(baseUrl);
@@ -888,6 +910,7 @@ async function extractAndScanJs(baseUrl) {
         }
 
         const seenEndpoints = new Set();
+        const seenChunks = new Set();
         const loadedUrls = new Set();
         let processed = 0;
 
@@ -907,7 +930,8 @@ async function extractAndScanJs(baseUrl) {
                 candidate.url,
                 content,
                 candidate.pageUrl,
-                seenEndpoints
+                seenEndpoints,
+                seenChunks
             );
             processed += 1;
 
@@ -937,7 +961,8 @@ async function extractAndScanJs(baseUrl) {
                                 `${mapLabel}#source-${index}`,
                                 entry.content,
                                 candidate.pageUrl,
-                                seenEndpoints
+                                seenEndpoints,
+                                seenChunks
                             );
                         });
                     } else {
@@ -945,7 +970,8 @@ async function extractAndScanJs(baseUrl) {
                             mapUrl,
                             sourceMap,
                             candidate.pageUrl,
-                            seenEndpoints
+                            seenEndpoints,
+                            seenChunks
                         );
                     }
                 }
@@ -1040,6 +1066,7 @@ async function collectTechInventory(baseUrl) {
             baseUrl,
             fetchPage: fetchInventoryPage,
             crawl: scanSummary.crawl,
+            jsChunks: scanSummary.jsChunks,
             advisoriesPath,
             localProject,
             npmAudit: config.inventory.npmAudit,

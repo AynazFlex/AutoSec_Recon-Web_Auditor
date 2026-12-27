@@ -9,6 +9,8 @@ import {
     extractClientLibraryComponents,
     extractManifestLinks,
     extractChunkPaths,
+    extractScriptChunks,
+    DEFAULT_SCRIPT_CHUNK_LIMIT,
     compareVersions,
     matchAdvisories,
     parseNpmAuditOutput,
@@ -174,6 +176,85 @@ test("extractChunkPaths разбирает asset-manifest и Next.js manifest", 
         "static/chunks/pages/index-abc.js",
         "static/chunks/pages/_app-1.js",
     ]);
+});
+
+test("extractScriptChunks извлекает same-origin .js ссылки из строк и dynamic import", () => {
+    const content = `
+const next = "/_next/static/chunks/pages/index-abc.js";
+const vendor = "static/chunks/vendors.123.js";
+const runtime = './static/js/runtime~main.js';
+const remote = "https://example.test/assets/chunks/async.abc.js";
+import("./static/chunks/lazy.js");
+const tpl = \`static/chunks/template.js\`;
+const dup = "/_next/static/chunks/pages/index-abc.js";
+`;
+
+    assert.deepEqual(
+        extractScriptChunks(content, "https://example.test/assets/app.js"),
+        [
+            "https://example.test/_next/static/chunks/pages/index-abc.js",
+            "https://example.test/assets/static/chunks/vendors.123.js",
+            "https://example.test/assets/static/js/runtime~main.js",
+            "https://example.test/assets/chunks/async.abc.js",
+            "https://example.test/assets/static/chunks/lazy.js",
+            "https://example.test/assets/static/chunks/template.js",
+        ]
+    );
+});
+
+test("extractScriptChunks отбрасывает чужие origin, не-js, map/css и обычный текст", () => {
+    const content = `
+const foreign = "https://other.test/static/chunks/evil.js";
+const css = "/static/chunks/style.css";
+const map = "/static/chunks/app.js.map";
+const staticCss = "/static/css/main.js";
+const api = "/api/users.js";
+const fragment = "static/chunks/";
+const text = "plain text static/chunks/foo.js";
+const dynamic = \`/static/chunks/\${chunk}.js\`;
+const ok = "/static/chunks/ok.js";
+`;
+
+    assert.deepEqual(
+        extractScriptChunks(content, "https://example.test/assets/app.js"),
+        ["https://example.test/static/chunks/ok.js"]
+    );
+    assert.deepEqual(
+        extractScriptChunks('"//other.test/static/chunks/a.js"', "https://example.test/"),
+        []
+    );
+});
+
+test("extractScriptChunks: пустой ввод, лимит ссылок и относительный путь от скрипта", () => {
+    assert.deepEqual(
+        extractScriptChunks("", "https://example.test/app.js"),
+        []
+    );
+    assert.deepEqual(
+        extractScriptChunks('"/static/chunks/a.js"', "not-a-url"),
+        []
+    );
+    assert.equal(DEFAULT_SCRIPT_CHUNK_LIMIT, 50);
+
+    const many = Array.from(
+        { length: 55 },
+        (_, index) => `"static/chunks/c${index}.js"`
+    ).join("\n");
+    const urls = extractScriptChunks(many, "https://example.test/a/b.js");
+    assert.equal(urls.length, DEFAULT_SCRIPT_CHUNK_LIMIT);
+    assert.equal(urls[0], "https://example.test/a/static/chunks/c0.js");
+    assert.equal(
+        extractScriptChunks(many, "https://example.test/a/b.js", {
+            maxChunks: 3,
+        }).length,
+        3
+    );
+    assert.deepEqual(
+        extractScriptChunks(many, "https://example.test/a/b.js", {
+            maxChunks: 0,
+        }),
+        []
+    );
 });
 
 test("compareVersions сравнивает версии и отбрасывает мусор", () => {
@@ -405,6 +486,73 @@ test("buildInventory собирает компоненты, чанки, мани
     assert.ok(
         requested.some((entry) => entry.url === `${origin}/manifest.json`)
     );
+});
+
+test("buildInventory добавляет jsChunks без сетевых запросов и соблюдает maxChunks", async () => {
+    const origin = "https://inventory.test";
+    const requested = [];
+    const fetchPage = async (url) => {
+        requested.push(url);
+        if (url === `${origin}/`) {
+            return {
+                status: 200,
+                headers: {},
+                body: '<script src="/app.js"></script>',
+            };
+        }
+        return { status: 404, body: "not found" };
+    };
+
+    const inventory = await buildInventory({
+        baseUrl: `${origin}/`,
+        fetchPage,
+        manifests: false,
+        maxChunks: 3,
+        jsChunks: [
+            `${origin}/static/chunks/async.1.js`,
+            `${origin}/app.js`,
+            `${origin}/static/chunks/async.2.js`,
+            `${origin}/static/chunks/async.3.js`,
+            "https://other.test/static/chunks/foreign.js",
+        ],
+        now: () => new Date("2026-02-04T00:00:00Z"),
+    });
+
+    assert.deepEqual(requested, [`${origin}/`]);
+    assert.deepEqual(
+        inventory.chunks.map((chunk) => [chunk.file, chunk.source]),
+        [
+            ["app.js", "script-tag"],
+            ["async.1.js", "script-content"],
+            ["async.2.js", "script-content"],
+        ]
+    );
+    assert.equal(inventory.stats.chunks, 3);
+    assert.equal(inventory.truncated.chunks, true);
+    assert.ok(!JSON.stringify(inventory.chunks).includes("foreign.js"));
+});
+
+test("buildUnifiedInventory сохраняет JS-чанки из скриптов", () => {
+    const origin = "https://inventory.test";
+    const tech = {
+        chunks: [
+            {
+                url: `${origin}/static/chunks/async.js`,
+                file: "async.js",
+                source: "script-content",
+            },
+        ],
+        stats: { chunks: 1 },
+    };
+
+    const inventory = buildUnifiedInventory({
+        baseUrl: `${origin}/`,
+        tech,
+        now: () => new Date("2026-02-05T00:00:00Z"),
+    });
+
+    assert.deepEqual(inventory.technologies.chunks, tech.chunks);
+    assert.deepEqual(validateInventory(inventory), { valid: true, errors: [] });
 });
 
 test("buildInventoryFindings: advisories и npm audit", () => {

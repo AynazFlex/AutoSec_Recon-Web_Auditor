@@ -175,6 +175,7 @@ export function createVulnerableFixtureServer() {
             });
             res.end(
                 'fetch("/api/v1/users");\n' +
+                    'import("/static/chunks/fixture-lazy.js");\n' +
                     "//# sourceMappingURL=/assets/app.js.map\n"
             );
             return;
