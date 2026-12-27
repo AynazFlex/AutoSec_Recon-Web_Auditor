@@ -747,8 +747,9 @@ async function detectCMS(baseUrl) {
     }
 }
 
-function scanJsContent(scriptUrl, content, seenMatches, pageUrl, seenEndpoints) {
+function scanJsContent(scriptUrl, content, pageUrl, seenEndpoints) {
     const safeScriptUrl = redactUrl(scriptUrl);
+    const seenMatches = new Set();
     const pushUnique = (type, matches, limit = 3) => {
         const unique = [];
         for (const match of matches) {
@@ -886,7 +887,6 @@ async function extractAndScanJs(baseUrl) {
             uniqueCandidates.push(candidate);
         }
 
-        const seenMatches = new Set();
         const seenEndpoints = new Set();
         const loadedUrls = new Set();
         let processed = 0;
@@ -906,7 +906,6 @@ async function extractAndScanJs(baseUrl) {
             scanJsContent(
                 candidate.url,
                 content,
-                seenMatches,
                 candidate.pageUrl,
                 seenEndpoints
             );
@@ -937,7 +936,6 @@ async function extractAndScanJs(baseUrl) {
                             scanJsContent(
                                 `${mapLabel}#source-${index}`,
                                 entry.content,
-                                seenMatches,
                                 candidate.pageUrl,
                                 seenEndpoints
                             );
@@ -946,7 +944,6 @@ async function extractAndScanJs(baseUrl) {
                         scanJsContent(
                             mapUrl,
                             sourceMap,
-                            seenMatches,
                             candidate.pageUrl,
                             seenEndpoints
                         );

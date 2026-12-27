@@ -221,7 +221,8 @@ test(
                 res.end(
                     "<html><head><title>smoke</title>" +
                         '<meta name="generator" content="WordPress 6.4.2">' +
-                        '<script src="/app.js"></script></head><body>smoke' +
+                        '<script src="/app.js"></script>' +
+                        '<script src="/app2.js"></script></head><body>smoke' +
                         '<a href="/about">About</a>' +
                         '<form action="/login" method="post">' +
                         '<input name="user"><input type="password" name="pass"></form>' +
@@ -379,6 +380,21 @@ test(
                         'const gapi = "AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke";' +
                         'const aws = "AKIASMOKESMOKESMOKES";' +
                         '//# sourceMappingURL=/custom/app.js.map?v=1\n'
+                );
+                return;
+            }
+
+            if (req.url === "/app2.js") {
+                res.writeHead(200, {
+                    "Content-Type": "application/javascript",
+                });
+                res.end(
+                    'fetch("/api/v1/users?page=1&limit=20");' +
+                        'axios.get("/api/v1/users?page=1&limit=20");' +
+                        'fetch("/api/v1/orders");' +
+                        'const gh = "ghp_SecondSecondSecondSecondSecond1234";' +
+                        'const gh2 = "ghp_ThirdThirdThirdThirdThirdThird1234";' +
+                        'const aws = "AKIASECONDSECONDSECONDS";'
                 );
                 return;
             }
@@ -587,6 +603,70 @@ test(
                     String(finding.id).startsWith("js.secret.github.")
                 ),
                 "должна быть находка js.secret.github.*"
+            );
+
+            const githubEntries = summary.jsSecrets.filter(
+                (entry) => entry.type === "GitHub Token"
+            );
+            for (const scriptPath of ["/app.js", "/app2.js"]) {
+                const entries = githubEntries.filter((entry) =>
+                    String(entry.script).endsWith(scriptPath)
+                );
+                assert.equal(
+                    entries.length,
+                    1,
+                    `${scriptPath} должен дать отдельную запись GitHub Token`
+                );
+                assert.deepEqual(
+                    entries[0].matches,
+                    ["[redacted-github]"],
+                    `повторы внутри ${scriptPath} должны схлопываться`
+                );
+                const findings = summary.findings.filter((finding) =>
+                    String(finding.id).startsWith(
+                        `js.secret.github.${baseUrl}${scriptPath}`
+                    )
+                );
+                assert.equal(
+                    findings.length,
+                    1,
+                    `${scriptPath} должен дать отдельную находку js.secret.github.*`
+                );
+            }
+            assert.equal(
+                githubEntries.length,
+                2,
+                "секреты одного типа из разных скриптов не должны скрывать друг друга"
+            );
+
+            const app2ApiEntry = summary.jsSecrets.find(
+                (entry) =>
+                    entry.type === "API Path" &&
+                    String(entry.script).endsWith("/app2.js")
+            );
+            assert.ok(
+                app2ApiEntry,
+                "второй скрипт должен дать собственную запись API Path"
+            );
+            assert.ok(app2ApiEntry.matches.includes("/api/v1/orders"));
+            assert.equal(
+                app2ApiEntry.matches.filter(
+                    (match) => match === "/api/v1/users"
+                ).length,
+                1,
+                "повторяющийся API-путь внутри скрипта должен схлопываться"
+            );
+            assert.ok(
+                !JSON.stringify(summary).includes(
+                    "ghp_SecondSecondSecondSecondSecond1234"
+                ) &&
+                    !JSON.stringify(summary).includes(
+                        "ghp_ThirdThirdThirdThirdThirdThird1234"
+                    ) &&
+                    !JSON.stringify(summary).includes(
+                        "AKIASECONDSECONDSECONDS"
+                    ),
+                "сырые значения секретов из второго скрипта не должны попадать в summary"
             );
             assert.equal(summary.tlsHosts.length, 1);
             assert.equal(summary.tlsHosts[0].url, `https://127.0.0.1:${port}`);
@@ -962,6 +1042,16 @@ test(
             assert.ok(!exportedText.includes("ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234"));
             assert.ok(!exportedText.includes("AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke"));
             assert.ok(!exportedText.includes("AKIASMOKESMOKESMOKES"));
+            assert.ok(
+                !exportedText.includes(
+                    "ghp_SecondSecondSecondSecondSecond1234"
+                ) &&
+                    !exportedText.includes(
+                        "ghp_ThirdThirdThirdThirdThirdThird1234"
+                    ) &&
+                    !exportedText.includes("AKIASECONDSECONDSECONDS"),
+                "сырые секреты из второго скрипта не должны попадать в экспорт"
+            );
             const exported = JSON.parse(exportedText);
             assert.equal(exported.schemaVersion, "1.0");
             assert.equal(exported.target.domain, "smoke.local");
@@ -1003,6 +1093,12 @@ test(
             assert.ok(!report.includes("ghp_SmokeSmokeSmokeSmokeSmokeSmoke1234"));
             assert.ok(!report.includes("AIzaSmokeSmokeSmokeSmokeSmokeSmokeSmoke"));
             assert.ok(!report.includes("AKIASMOKESMOKESMOKES"));
+            assert.ok(
+                !report.includes("ghp_SecondSecondSecondSecondSecond1234") &&
+                    !report.includes("ghp_ThirdThirdThirdThirdThirdThird1234") &&
+                    !report.includes("AKIASECONDSECONDSECONDS"),
+                "сырые секреты из второго скрипта не должны попадать в отчёт"
+            );
             assert.ok(report.includes("/api/v1/users?page=1&amp;limit=20"));
             assert.ok(report.includes("smoke.local"));
             assert.ok(!report.includes("cdn.tailwindcss.com"));
