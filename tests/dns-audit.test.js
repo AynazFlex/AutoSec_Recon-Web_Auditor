@@ -12,23 +12,66 @@ import {
 
 const ids = (result) => result.findings.map((finding) => finding.id);
 
-test("flattenTxtRecords разворачивает dns.resolveTxt и отбрасывает пустые", () => {
+test("flattenTxtRecords склеивает чанки одной TXT-записи и отбрасывает пустые/нестроковые", () => {
     assert.deepEqual(
         flattenTxtRecords([
             ["v=spf1 ", "include:_spf.example.com ~all"],
             [],
             ["", "  "],
+            ["partial", null, 42, " record "],
             "v=DMARC1; p=reject",
             null,
         ]),
         [
-            "v=spf1",
-            "include:_spf.example.com ~all",
+            "v=spf1 include:_spf.example.com ~all",
+            "partial record",
             "v=DMARC1; p=reject",
         ]
     );
     assert.deepEqual(flattenTxtRecords(null), []);
+    assert.deepEqual(flattenTxtRecords([]), []);
     assert.deepEqual(flattenTxtRecords(["a", "", "b"]), ["a", "b"]);
+    assert.deepEqual(flattenTxtRecords([["v=DMARC1;", " p=reject"]]), [
+        "v=DMARC1; p=reject",
+    ]);
+});
+
+test("evaluateSpf: chunked SPF c include и -all склеивается в одну запись", () => {
+    const result = evaluateSpf(
+        [["v=spf1 include:_spf.exa", "mple.com -all"]],
+        "example.com"
+    );
+    assert.equal(result.status, "ok");
+    assert.equal(result.lookups, 1);
+    assert.equal(result.detail, "v=spf1 include:_spf.example.com -all");
+    assert.deepEqual(ids(result), []);
+});
+
+test("evaluateDmarc: chunked DMARC c p=reject и rua разбирается после склейки", () => {
+    const record = "v=DMARC1; p=reject; rua=mailto:dmarc@example.com";
+    const result = evaluateDmarc(
+        [["v=DMARC1; p=rej", "ect; rua=mailto:dmarc@", "example.com"]],
+        "example.com"
+    );
+    assert.equal(result.status, "ok");
+    assert.equal(result.detail, record);
+    assert.equal(result.policy, "reject");
+    assert.equal(result.rua, "mailto:dmarc@example.com");
+    assert.deepEqual(ids(result), []);
+});
+
+test("evaluateSpf: пустые чанки, не-SPF запись и запись без ведущего v=spf1 игнорируются", () => {
+    const empty = evaluateSpf([["", "  "], [null, 7]], "example.com");
+    assert.equal(empty.status, "missing");
+    assert.deepEqual(ids(empty), ["dns.spf.missing"]);
+
+    const nonSpf = evaluateSpf([["unrelated TXT"], ["v=DMARC1; p=reject"]], "example.com");
+    assert.equal(nonSpf.status, "missing");
+    assert.deepEqual(ids(nonSpf), ["dns.spf.missing"]);
+
+    const noPrefix = evaluateSpf([["spf1 include:_spf.example.com -all"]], "example.com");
+    assert.equal(noPrefix.status, "missing");
+    assert.deepEqual(ids(noPrefix), ["dns.spf.missing"]);
 });
 
 test("evaluateSpf: отсутствие записи даёт dns.spf.missing", () => {
