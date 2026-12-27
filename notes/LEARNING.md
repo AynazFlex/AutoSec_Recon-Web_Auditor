@@ -1,5 +1,39 @@
 # Учебные заметки
 
+## 2026-12-27 — GraphQL искался только по фиксированным путям и пропускал `/api/graphql/v2`
+
+### Ручной сценарий
+
+1. Просканировать сайт, где нестандартный GraphQL-endpoint (`/api/graphql/v2`, `/gql/query`) известен из JS-скрипта, ссылки или формы краулера, а не из `graphqlPaths`.
+2. Запустить API discovery и открыть `api.json`/`summary.api.graphql` и таблицу GraphQL в `report.html`.
+
+### Наблюдаемый признак
+
+`discoverApi` проверял introspection только по списку `graphqlPaths`. Кандидаты из `jsEndpoints`/`crawl.links`/`crawl.forms` в него не попадали, поэтому включённая introspection на кастомном пути оставалась незамеченной, хотя приложение уже использует этот endpoint.
+
+### Почему это баг
+
+Как и для OpenAPI-спецификаций (R8), уже полученные пассивные данные краулера и JS-OSINT должны расширять список проверяемых same-origin GraphQL-кандидатов без новых активных запросов и без выхода за scope. Путь GraphQL должен определяться по точному сегменту, иначе `mygraphql` даёт ложные кандидаты.
+
+### Что делает сканер
+
+- `lib/api.js`: `isGraphqlLikePath(pathname)` разбивает путь по `/` и ищет точный сегмент `graphql` или `gql` (без учёта регистра); `/api/graphql/v2`, `/gql/query` подходят, `/api/mygraphql`, `/api/not-graphql` — нет.
+- `collectExtraGraphqlCandidates` собирает same-origin URL из `jsEndpoints`, `crawl.links` и `crawl.forms` (первый источник побеждает при дубле), отбрасывает внешние origin/невалидные URL и дубли; общий помощник `collectExtraCandidateInputs` переиспользуется и для spec-кандидатов.
+- `discoverApi` сначала проверяет фиксированные `graphqlPaths` (source `path`), затем дополнительные кандидаты (source `js`/`crawl-link`/`crawl-form`), дедуплицирует по URL с уже проверенными, ограничивает `maxExtraGraphqlPaths` (по умолчанию 10; `0` отключает дополнительные), соблюдает `robots.txt` (disallow → `skippedRobots`, без запроса).
+- Запросы только read-only `GET` с `query=` и лимитом тела `api.maxSpecBytes`; у найденных записей `graphql` добавлено поле `source`, прежние поля и id находок `api.graphql-introspection.*` сохранены, в `settings` добавлено `maxExtraGraphqlPaths`.
+- `lib/report.js`: если у записей GraphQL есть `source`, в таблице появляется колонка `ИСТОЧНИК` с экранированием; старые summary без `source` рендерятся прежней таблицей без новой колонки.
+
+### Чего не делает
+
+- Не добавляет CLI-флаг/поле `config.json` для `maxExtraGraphqlPaths` и не делает новых активных запросов (только те же read-only GET introspection).
+- Не скачивает `sources`/схемы отдельно и не исполняет GraphQL-операции; `introspectGraphql: false` по-прежнему отключает все GraphQL-запросы.
+- Не меняет лимиты `maxSpecBytes`/`maxCandidates` и формат `jsSecrets`/находок OpenAPI.
+
+### Что осталось непонятным / на заметку
+
+- Дополнительные кандидаты обрезаются до лимита до проверки robots: disallowed-кандидат занимает место в лимите 10 (как и у spec-кандидатов), поэтому при большом числе запрещённых путей часть разрешённых может не провериться.
+- Пути с расширением или иным написанием сегмента (`/graphql.php`, `/graphql-api`) не считаются GraphQL-кандидатами; для таких endpoint'ов нужно добавлять путь в `graphqlPaths` вручную.
+
 ## 2026-12-27 — общий `seenMatches` скрывал секреты и API-пути из второго скрипта
 
 ### Ручной сценарий

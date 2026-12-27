@@ -1027,6 +1027,81 @@ test("renderReport показывает source OpenAPI и экранирует �
     assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
 });
 
+test("renderReport показывает source GraphQL и экранирует его", () => {
+    const xss = '<img src=x onerror=alert(1)>';
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        api: {
+            stats: {
+                specsFound: 0,
+                graphqlFound: 1,
+                graphqlIntrospection: 1,
+                endpointsProbed: 0,
+            },
+            openapi: [],
+            graphql: [
+                {
+                    url: "https://example.com/api/graphql/v2",
+                    introspection: true,
+                    queryType: "Query",
+                    queries: [{ name: "me" }],
+                    mutations: [],
+                    types: 1,
+                    source: xss,
+                },
+            ],
+            endpoints: [],
+        },
+    });
+    const graphqlSection = html.slice(
+        html.indexOf('<h3 style="margin-top: 1rem;">GraphQL</h3>'),
+        html.indexOf(
+            '<h3 style="margin-top: 1rem;">Проверенные API-кандидаты</h3>'
+        )
+    );
+    assert.ok(graphqlSection.includes("ИСТОЧНИК"));
+    assert.ok(!graphqlSection.includes(xss));
+    assert.ok(graphqlSection.includes("&lt;img src=x onerror=alert(1)&gt;"));
+});
+
+test("renderReport рендерит GraphQL старого формата без source как раньше", () => {
+    const html = renderReport({
+        domain: "example.com",
+        findings: [],
+        api: {
+            stats: {
+                specsFound: 0,
+                graphqlFound: 1,
+                graphqlIntrospection: 1,
+                endpointsProbed: 0,
+            },
+            openapi: [],
+            graphql: [
+                {
+                    url: "https://example.com/graphql",
+                    introspection: true,
+                    queryType: "Query",
+                    queries: [{ name: "me" }],
+                    mutations: [],
+                    types: 1,
+                },
+            ],
+            endpoints: [],
+        },
+    });
+    const graphqlSection = html.slice(
+        html.indexOf('<h3 style="margin-top: 1rem;">GraphQL</h3>'),
+        html.indexOf(
+            '<h3 style="margin-top: 1rem;">Проверенные API-кандидаты</h3>'
+        )
+    );
+    assert.ok(graphqlSection.includes("https://example.com/graphql"));
+    assert.ok(graphqlSection.includes("включён"));
+    assert.ok(!graphqlSection.includes("ИСТОЧНИК"));
+    assert.ok(!graphqlSection.includes("undefined"));
+});
+
 test("renderReport показывает версии и source клиентских JS-библиотек с экранированием", () => {
     const html = renderReport({
         domain: "example.com",

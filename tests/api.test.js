@@ -553,6 +553,332 @@ test("parseOpenApiSpec: requestBody через $ref, example-ключи, цик�
     assert.deepEqual(empty.parameters, []);
 });
 
+test("discoverApi: GraphQL-кандидаты из JS/краулера, source и read-only GET", async () => {
+    const requested = [];
+    const introspectionBody = JSON.stringify({
+        data: {
+            __schema: {
+                queryType: { name: "Query", fields: [{ name: "ping", args: [] }] },
+                mutationType: null,
+                subscriptionType: null,
+                types: [{ name: "Query", kind: "OBJECT" }],
+            },
+        },
+    });
+    const customPaths = [
+        "/graphql",
+        "/api/graphql/v2",
+        "/gql/query",
+        "/internal/gql",
+    ];
+
+    const inventory = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: ["/graphql"],
+        commonPaths: [],
+        jsEndpoints: [
+            { url: "/api/graphql/v2" },
+            { url: "/api/graphql/v2" },
+            { url: "https://other.test/api/graphql" },
+            { url: "/api/mygraphql" },
+        ],
+        crawl: {
+            links: [
+                { to: "https://example.test/gql/query" },
+                { to: "https://example.test/api/graphql/v2" },
+                { to: "https://example.test/about" },
+            ],
+            forms: [
+                { action: "/internal/gql" },
+                { action: "/login" },
+            ],
+        },
+        respectRobots: false,
+        maxSpecBytes: 4096,
+        fetchPage: async (url, options = {}) => {
+            requested.push({
+                url,
+                method: options.method || "GET",
+                maxBodyBytes: options.maxBodyBytes,
+            });
+            const parsed = new URL(url);
+            if (
+                parsed.searchParams.get("query")?.includes("__schema") &&
+                customPaths.includes(parsed.pathname)
+            ) {
+                return {
+                    status: 200,
+                    contentType: "application/json",
+                    headers: {},
+                    body: introspectionBody,
+                };
+            }
+            return {
+                status: 404,
+                contentType: "text/plain",
+                headers: {},
+                body: "not found",
+            };
+        },
+    });
+
+    const byPath = Object.fromEntries(
+        inventory.graphql.map((entry) => [
+            new URL(entry.url).pathname,
+            entry,
+        ])
+    );
+    assert.equal(inventory.graphql.length, 4);
+    assert.equal(byPath["/graphql"].source, "path");
+    assert.equal(byPath["/api/graphql/v2"].source, "js");
+    assert.equal(byPath["/gql/query"].source, "crawl-link");
+    assert.equal(byPath["/internal/gql"].source, "crawl-form");
+    assert.ok(inventory.graphql.every((entry) => entry.introspection === true));
+
+    const introspectionRequests = requested.filter((entry) =>
+        new URL(entry.url).searchParams.get("query")?.includes("__schema")
+    );
+    assert.equal(introspectionRequests.length, 4);
+    assert.ok(introspectionRequests.every((entry) => entry.method === "GET"));
+    assert.ok(
+        introspectionRequests.every((entry) => entry.maxBodyBytes === 4096),
+        "GraphQL introspection должен соблюдать maxSpecBytes"
+    );
+    assert.ok(
+        introspectionRequests.every(
+            (entry) => !new URL(entry.url).pathname.includes("mygraphql")
+        ),
+        "mygraphql не должен считаться GraphQL-сегментом"
+    );
+    assert.ok(
+        requested.every((entry) => !entry.url.includes("other.test")),
+        "внешние GraphQL-URL не должны запрашиваться"
+    );
+    assert.equal(
+        requested.filter((entry) =>
+            entry.url.startsWith("https://example.test/api/graphql/v2")
+        ).length,
+        1,
+        "дубль GraphQL-кандидата не должен запрашиваться повторно"
+    );
+
+    const findings = buildApiFindings(inventory);
+    assert.equal(findings.length, 4);
+    assert.ok(
+        findings.every((finding) =>
+            /^api\.graphql-introspection\./.test(finding.id)
+        )
+    );
+});
+
+test("discoverApi: GraphQL игнорирует внешние origin, mygraphql, robots и не-GraphQL ответы", async () => {
+    const requested = [];
+
+    const inventory = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: [],
+        commonPaths: [],
+        jsEndpoints: [
+            { url: "https://other.test/api/graphql" },
+            { url: "/api/mygraphql" },
+            { url: "/api/not-graphql/route" },
+            { url: "/graphql/private" },
+            { url: "/api/graphql/plain" },
+            { url: "/gql" },
+        ],
+        crawl: {
+            robots: { disallow: ["/graphql/private"] },
+            links: [{ to: "https://other.test/gql" }],
+            forms: [{ action: "/api/graphql/form" }],
+        },
+        respectRobots: true,
+        fetchPage: async (url, options = {}) => {
+            requested.push({ url, method: options.method || "GET" });
+            const parsed = new URL(url);
+            if (parsed.pathname === "/api/graphql/plain") {
+                return {
+                    status: 200,
+                    contentType: "text/html",
+                    headers: {},
+                    body: "<html>not graphql</html>",
+                };
+            }
+            if (parsed.pathname === "/api/graphql/form") {
+                return {
+                    status: 200,
+                    contentType: "application/json",
+                    headers: {},
+                    body: JSON.stringify({ hello: "world" }),
+                };
+            }
+            if (parsed.pathname === "/gql") {
+                return {
+                    status: 200,
+                    contentType: "application/json",
+                    headers: {},
+                    body: JSON.stringify({
+                        errors: [{ message: "introspection disabled" }],
+                    }),
+                };
+            }
+            return {
+                status: 404,
+                contentType: "text/plain",
+                headers: {},
+                body: "not found",
+            };
+        },
+    });
+
+    const introspectionRequests = requested.filter((entry) =>
+        new URL(entry.url).searchParams.get("query")?.includes("__schema")
+    );
+    assert.ok(
+        introspectionRequests.every(
+            (entry) => !entry.url.includes("other.test")
+        ),
+        "внешние GraphQL-кандидаты не должны запрашиваться"
+    );
+    assert.ok(
+        introspectionRequests.every(
+            (entry) => !new URL(entry.url).pathname.includes("mygraphql")
+        ),
+        "mygraphql не должен давать GraphQL-кандидат"
+    );
+    assert.ok(
+        introspectionRequests.every(
+            (entry) => !entry.url.includes("/graphql/private")
+        ),
+        "robots disallow должен исключать GraphQL-запрос"
+    );
+    assert.ok(requested.every((entry) => !entry.url.includes("other.test")));
+    assert.ok(inventory.stats.skippedRobots >= 1);
+    assert.ok(
+        !inventory.graphql.some((entry) =>
+            entry.url.endsWith("/api/graphql/plain")
+        ),
+        "не-JSON ответ не должен считаться GraphQL"
+    );
+    assert.ok(
+        !inventory.graphql.some((entry) =>
+            entry.url.endsWith("/api/graphql/form")
+        ),
+        "JSON без GraphQL-признаков не должен считаться GraphQL"
+    );
+    const gql = inventory.graphql.find((entry) =>
+        entry.url.endsWith("/gql")
+    );
+    assert.ok(gql, "ошибка GraphQL всё ещё распознаётся как endpoint");
+    assert.equal(gql.introspection, false);
+    assert.match(gql.error, /introspection disabled/);
+});
+
+test("discoverApi: GraphQL-дубли с фиксированными путями, лимит 10 и maxExtraGraphqlPaths=0", async () => {
+    const introspectionBody = JSON.stringify({
+        data: {
+            __schema: {
+                queryType: { name: "Query", fields: [] },
+                mutationType: null,
+                subscriptionType: null,
+                types: [],
+            },
+        },
+    });
+    const makeFetch = (requested) => async (url, options = {}) => {
+        requested.push({ url, method: options.method || "GET" });
+        const parsed = new URL(url);
+        if (parsed.searchParams.has("query")) {
+            return {
+                status: 200,
+                contentType: "application/json",
+                headers: {},
+                body: introspectionBody,
+            };
+        }
+        return {
+            status: 404,
+            contentType: "text/plain",
+            headers: {},
+            body: "not found",
+        };
+    };
+    const introspectionCount = (requested) =>
+        requested.filter((entry) =>
+            new URL(entry.url).searchParams.has("query")
+        ).length;
+
+    const dedupRequested = [];
+    const dedup = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: ["/api/graphql"],
+        commonPaths: [],
+        jsEndpoints: [{ url: "/api/graphql" }],
+        crawl: { links: [{ to: "/api/graphql" }] },
+        respectRobots: false,
+        fetchPage: makeFetch(dedupRequested),
+    });
+    assert.equal(dedup.graphql.length, 1);
+    assert.equal(dedup.graphql[0].source, "path");
+    assert.equal(introspectionCount(dedupRequested), 1);
+
+    const limitedRequested = [];
+    const limited = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: [],
+        commonPaths: [],
+        jsEndpoints: Array.from({ length: 15 }, (_, index) => ({
+            url: `/api/graphql/v${index}`,
+        })),
+        respectRobots: false,
+        fetchPage: makeFetch(limitedRequested),
+    });
+    assert.equal(limited.graphql.length, 10);
+    assert.ok(limited.graphql.every((entry) => entry.source === "js"));
+    assert.equal(limited.settings.maxExtraGraphqlPaths, 10);
+    assert.equal(introspectionCount(limitedRequested), 10);
+    assert.ok(
+        !limited.graphql.some((entry) => entry.url.endsWith("/api/graphql/v10"))
+    );
+
+    const zeroRequested = [];
+    const zero = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: ["/graphql"],
+        commonPaths: [],
+        jsEndpoints: [{ url: "/api/graphql" }],
+        crawl: { links: [{ to: "/gql/query" }] },
+        maxExtraGraphqlPaths: 0,
+        respectRobots: false,
+        fetchPage: makeFetch(zeroRequested),
+    });
+    assert.equal(zero.graphql.length, 1);
+    assert.equal(zero.graphql[0].url, "https://example.test/graphql");
+    assert.equal(zero.graphql[0].source, "path");
+    assert.equal(zero.settings.maxExtraGraphqlPaths, 0);
+    assert.ok(
+        zeroRequested
+            .filter((entry) => new URL(entry.url).searchParams.has("query"))
+            .every((entry) => new URL(entry.url).pathname === "/graphql")
+    );
+
+    const noSourcesRequested = [];
+    const noSources = await discoverApi({
+        baseUrl: "https://example.test",
+        specPaths: [],
+        graphqlPaths: ["/graphql"],
+        commonPaths: [],
+        respectRobots: false,
+        fetchPage: makeFetch(noSourcesRequested),
+    });
+    assert.equal(noSources.graphql.length, 1);
+    assert.equal(noSources.graphql[0].source, "path");
+});
+
 test("parseOpenApiSpec: Swagger 2 body/formData и лимит полей schema", () => {
     const properties = {};
     for (let index = 0; index < 150; index += 1) {
