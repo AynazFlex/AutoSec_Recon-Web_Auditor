@@ -191,6 +191,94 @@ test("extractForms собирает action, метод и поля без зна
     assert.ok(!serialized.includes("token-value"));
 });
 
+test("extractForms и extractScripts учитывают base href для относительных action/src", () => {
+    const html = `
+<base href="/app/">
+<form action="login" method="post">
+  <input name="user">
+</form>
+<script src="js/main.js"></script>
+<script>window.boot = true;</script>
+`;
+
+    const forms = extractForms(html, "https://example.com/dir/page");
+    assert.equal(forms.length, 1);
+    assert.equal(forms[0].action, "https://example.com/app/login");
+    assert.equal(forms[0].page, "https://example.com/dir/page");
+
+    const scripts = extractScripts(html, "https://example.com/dir/page");
+    assert.deepEqual(scripts.external, ["https://example.com/app/js/main.js"]);
+    assert.deepEqual(scripts.inline, ["window.boot = true;"]);
+});
+
+test("extractForms и extractScripts: без base, с невалидным/javascript base и абсолютными URL", () => {
+    const relativeHtml = `
+<form action="login"></form>
+<script src="js/main.js"></script>
+`;
+    const noBase = extractForms(relativeHtml, "https://example.com/dir/page");
+    assert.equal(noBase[0].action, "https://example.com/dir/login");
+    assert.deepEqual(
+        extractScripts(relativeHtml, "https://example.com/dir/page").external,
+        ["https://example.com/dir/js/main.js"]
+    );
+
+    const invalidBaseHtml = `
+<base href="http://[">
+<base href="javascript:alert(1)">
+<base href="">
+<form action="login"></form>
+<script src="js/main.js"></script>
+`;
+    const invalidBase = extractForms(invalidBaseHtml, "https://example.com/dir/page");
+    assert.equal(invalidBase[0].action, "https://example.com/dir/login");
+    assert.deepEqual(
+        extractScripts(invalidBaseHtml, "https://example.com/dir/page").external,
+        ["https://example.com/dir/js/main.js"]
+    );
+
+    const absoluteHtml = `
+<base href="/app/">
+<form action="https://other.test/submit"></form>
+<script src="https://cdn.example.net/lib.js"></script>
+<script src="/fixed.js"></script>
+`;
+    const absoluteForm = extractForms(absoluteHtml, "https://example.com/dir/page");
+    assert.equal(absoluteForm[0].action, "https://other.test/submit");
+    assert.deepEqual(
+        extractScripts(absoluteHtml, "https://example.com/dir/page").external,
+        ["https://cdn.example.net/lib.js", "https://example.com/fixed.js"]
+    );
+});
+
+test("extractForms и extractScripts: несколько base, base без завершающего /", () => {
+    const multiple = `
+<base href="http://[">
+<base href="/first/">
+<base href="/second/">
+<form action="save"></form>
+<script src="app.js"></script>
+`;
+    const multiForms = extractForms(multiple, "https://example.com/dir/page");
+    assert.equal(multiForms[0].action, "https://example.com/first/save");
+    assert.deepEqual(
+        extractScripts(multiple, "https://example.com/dir/page").external,
+        ["https://example.com/first/app.js"]
+    );
+
+    const noSlash = `
+<base href="/app">
+<form action="login"></form>
+<script src="app.js"></script>
+`;
+    const noSlashForms = extractForms(noSlash, "https://example.com/dir/page");
+    assert.equal(noSlashForms[0].action, "https://example.com/login");
+    assert.deepEqual(
+        extractScripts(noSlash, "https://example.com/dir/page").external,
+        ["https://example.com/app.js"]
+    );
+});
+
 test("extractScripts разделяет внешние и inline-скрипты", () => {
     const html = `
 <script src="/app.js"></script>
@@ -492,6 +580,83 @@ test("crawlSite обходит iframe/object/embed/meta refresh и соблюд�
                 link.to === `${origin}/portal/frame`
         )
     );
+});
+
+test("crawlSite разрешает формы и скрипты вложенных страниц относительно base href и не выходит за origin", async () => {
+    const origin = "https://base.test";
+    const requests = [];
+    const pages = new Map([
+        [
+            `${origin}/robots.txt`,
+            page("User-agent: *\n", "text/plain"),
+        ],
+        [
+            `${origin}/sitemap.xml`,
+            page("not found", "text/plain", 404),
+        ],
+        [
+            `${origin}/dir/`,
+            page(
+                `<html><head>
+                 <base href="/app/">
+                 <script src="js/main.js"></script>
+                 <script src="https://cdn.other/lib.js"></script>
+                 </head><body>
+                 <a href="next">Next</a>
+                 <a href="https://other.test/x">External</a>
+                 <form action="submit" method="post"><input name="q"></form>
+                 </body></html>`
+            ),
+        ],
+        [
+            `${origin}/app/next`,
+            page(
+                `<html><head>
+                 <base href="sub/">
+                 <script src="./x.js"></script>
+                 </head><body>
+                 <form action="save" method="post"><input name="q"></form>
+                 </body></html>`
+            ),
+        ],
+    ]);
+
+    const fetchPage = async (url) => {
+        requests.push(url);
+        if (!pages.has(url)) {
+            return page("not found", "text/plain", 404);
+        }
+        return pages.get(url);
+    };
+
+    const inventory = await crawlSite({
+        startUrl: `${origin}/dir/`,
+        fetchPage,
+        maxDepth: 2,
+        maxPages: 20,
+        now: () => new Date("2026-01-01T00:00:00Z"),
+    });
+
+    const urls = inventory.pages.map((entry) => entry.url);
+    assert.ok(urls.includes(`${origin}/dir/`));
+    assert.ok(urls.includes(`${origin}/app/next`));
+    assert.ok(inventory.links.some(
+        (link) =>
+            link.from === `${origin}/dir/` &&
+            link.to === `${origin}/app/next`
+    ));
+    assert.deepEqual(
+        inventory.forms.map((form) => form.action),
+        [`${origin}/app/submit`, `${origin}/app/sub/save`]
+    );
+    assert.deepEqual(inventory.scripts, [
+        { url: `${origin}/app/js/main.js`, page: `${origin}/dir/` },
+        { url: `${origin}/app/sub/x.js`, page: `${origin}/app/next` },
+    ]);
+    assert.equal(inventory.stats.externalScripts, 1);
+    assert.ok(inventory.stats.externalLinks >= 1);
+    assert.ok(!requests.some((url) => !url.startsWith(`${origin}/`)));
+    assert.ok(!requests.includes(`${origin}/app/js/main.js`));
 });
 
 test("crawlSite ограничивает число страниц", async () => {
