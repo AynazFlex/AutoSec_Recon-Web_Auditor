@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
     buildTlsTargets,
@@ -216,6 +217,32 @@ test("probeWeakProtocols: ошибки/таймаут всех попыток �
         ]);
         assert.deepEqual(findings, []);
     }
+});
+
+test("probeWeakProtocols: таймаут удерживает event loop до разрешения probe", () => {
+    const tlsModule = new URL("../lib/tls.js", import.meta.url).href;
+    const script = `
+        import { EventEmitter } from "node:events";
+        import { probeWeakProtocols } from ${JSON.stringify(tlsModule)};
+        const connect = () => {
+            const socket = new EventEmitter();
+            socket.destroy = () => {};
+            return socket;
+        };
+        const result = await probeWeakProtocols("https://a.example.com/", {
+            connect,
+            timeout: 20,
+        });
+        console.log("resolved", result.supported.length);
+    `;
+    const child = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", script],
+        { encoding: "utf8", timeout: 5000 }
+    );
+
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stdout, /resolved 0/);
 });
 
 test("buildTlsFindings: weakProtocols []/отсутствует и TLSv1.2/1.3 не дают находку", () => {
