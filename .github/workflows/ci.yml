@@ -31,7 +31,7 @@ jobs:
       - run: npm ci
       # Локальный стенд, baseline, artifacts.json и webhook-уведомление.
       # Скрипт сам проверяет exit 0/1 и не требует внешней сети.
-      - name: Demo scan: artifacts, baseline and notifications
+      - name: "Demo scan: artifacts, baseline and notifications"
         run: npm run demo:ci
       - name: Upload HTML/JSON/SARIF and manifest
         if: always()
